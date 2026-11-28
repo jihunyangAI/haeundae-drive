@@ -230,7 +230,11 @@ export function createTraffic(graph, options = {}) {
           if (s > on.len) { if (!on.to?.cum) break; s -= on.len; on = on.to; if (s > on.len) break; }
         }
         poseAt(on, s, pose);
-        if (mind && Math.hypot(mind.x - pose.x, mind.z - pose.z) < car.kind.wid / 2 + 1.5) {
+        // (in a street of one lane for both ways the two lines are only a car's width and a hand apart: a car
+        // coming the other way on its own side is beside this one, not in front of it, and each would
+        // otherwise stand for the other for good)
+        const passing = mind && !on.turn && on.road.ln === 1 && !on.road.ow && (mind.fx || 0) * car.ux + (mind.fz || 0) * car.uz < -0.5;
+        if (mind && Math.hypot(mind.x - pose.x, mind.z - pose.z) < car.kind.wid / 2 + (passing ? 1.0 : 1.5)) {
           const g = d - car.len / 2 - 2.2;
           if (g < gap) { see(g, Math.max(0, mind.vx * car.ux + mind.vz * car.uz), 'player'); car.blocked = true; car.why = 'player'; }
         }
