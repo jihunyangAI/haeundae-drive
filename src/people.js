@@ -50,7 +50,16 @@ export function createPeople(walks, options = {}) {
     // is not yet in the junction does not keep people on the kerb: it is the one that gives way, and a stream
     // of turning cars would otherwise hold them there for the whole of their green.)
     const walk = j.control === 'signal';
-    for (const m of over(arm)) if (m.cars?.length || (m.held > 0 && !(walk && m.arm !== arm && m.turn !== 'S' && m.from.cars.every(c => c.holds !== m || c.v < 1)))) return false;       // (one already rolling up to its turn is let go first)
+    // (Nor does the player's car, once it has come to a stand right there: it is waiting for them, and with each
+    // waiting for the other nobody would move again. A movement booked by none of the traffic is the player's.)
+    const yielded = player && Math.hypot(player.vx, player.vz) < 0.3 && Math.hypot(player.x - mx, player.z - mz) < 15;
+    for (const m of over(arm)) {
+      if (m.cars?.length) return false;
+      if (!(m.held > 0)) continue;
+      if (walk && m.arm !== arm && m.turn !== 'S' && m.from.cars.every(c => c.holds !== m || c.v < 1)) continue;       // (one already rolling up to its turn is let go first)
+      if (yielded && !m.from.cars.some(c => c.holds === m)) continue;
+      return false;
+    }
     if (player && Math.hypot(player.x - mx, player.z - mz) < 18 && Math.hypot(player.vx, player.vz) > 2) return false;
     if (j.control !== 'signal') {
       // no lights: wait for a gap. Someone who has waited a long time steps out once nothing is close.
