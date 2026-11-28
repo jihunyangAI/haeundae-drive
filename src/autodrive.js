@@ -149,7 +149,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
 
   // ---------- state ----------
   const st = {
-    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, seen: new Map(), seenOn: null, rejoin: false, target: null, pick: 0, orbit: 0, spin: 0, spins: 0, pursue: false, backSteer: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
+    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, seen: new Map(), seenOn: null, entry: null, rejoin: false, target: null, pick: 0, orbit: 0, spin: 0, spins: 0, pursue: false, backSteer: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
     // what it is doing and seeing, for the display: status text, the speed it is keeping (m/s), the path ahead,
     // the car it is following, the light ahead
     view: { status: '', reason: '', set: 0, ahead: [], lead: null, lamp: null, stopIn: Infinity, cars: [], people: [] },
@@ -225,9 +225,41 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     }
     return through.has(lane);
   };
+  // The lanes that make up a small roundabout: short one-way stretches that lead round into one another.
+  let rings = null;
+  const onRing = lane => {
+    if (!rings) {
+      const short = l => !!l.road.ow && l.len < 14;
+      rings = new Set();
+      for (const start of graph.lanes) {
+        if (!short(start) || rings.has(start)) continue;
+        // (round by the short stretches only: back at the start within a dozen of them, it is a ring)
+        const trail = [start];
+        for (let l = start, n = 0; n < 12; n++) {
+          const m = l.out.find(o => short(o.to) && (o.to === start || !trail.includes(o.to)));
+          if (!m) break;
+          if (m.to === start) { for (const t of trail) rings.add(t); break; }
+          trail.push(l = m.to);
+        }
+      }
+    }
+    return rings.has(lane);
+  };
   const nextMove = lane => {
     const step = st.plan.find(p => p.via !== 'change' && p.via.from === lane);
     if (step) return step.via;
+    // Going nowhere in particular, round a roundabout: off by the way that carries straight on from the way it
+    // came in by, as a driver following the road would - not round and round, and not off at the first turning.
+    if (st.entry && onRing(lane)) {
+      const ways = lane.out.filter(m => !blocked.has(m) && !blocked.has(m.to)), stay = ways.find(m => onRing(m.to));
+      let best = null, most = stay ? 0.5 : -Infinity;
+      for (const m of ways) {
+        if (onRing(m.to) || !leadsOn(m.to)) continue;
+        const a = m.to.pts[0], b = m.to.pts.at(-1), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dot = ((b[0] - a[0]) * st.entry[0] + (b[1] - a[1]) * st.entry[1]) / l;
+        if (dot > most) { most = dot; best = m; }
+      }
+      if (best) return best;
+    }
     let out = lane.out.filter(m => !blocked.has(m) && !blocked.has(m.to) && m.to !== lane);      // (not round a loop back into the same lane)
     out = out.filter(m => m.turn !== 'U' || m.to.count >= 2);                                    // (nor turning round where there is not the room)
     const on = out.filter(m => leadsOn(m.to));
@@ -265,7 +297,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     st.car = car;
     st.turn = null;
     st.seen.clear();
-    st.seenOn = null;
+    st.seenOn = st.entry = null;
     for (const e of st.avoid) blocked.delete(e[0]);             // (ways given up for a while on an earlier drive come back)
     st.avoid = [];
     st.forPeople = st.noHoldFor = st.aside = st.orbit = st.spin = st.spins = st.backSteer = st.back = st.idle = st.fails = st.backs = st.hook = st.askew = st.hookFor = st.long = st.waits = st.rounds = 0;
@@ -511,7 +543,12 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     }
 
     // (the lanes it has driven along, and when)
-    if (!st.path.turn && st.seenOn !== st.path) { st.seenOn = st.path; st.seen.set(st.path, st.clock); }
+    if (!st.path.turn && st.seenOn !== st.path) {
+      st.seenOn = st.path;
+      st.seen.set(st.path, st.clock);
+      // (and the way it is heading as it comes to the end of each ordinary lane: the way it would go into a roundabout)
+      if (!onRing(st.path)) { const a = st.path.pts.at(-2), b = st.path.pts.at(-1), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; st.entry = [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; }
+    }
     // --- a lane change the plan asks for, when the lane beside is clear
     let changing = 0;
     if (!st.path.turn && st.plan.length && st.plan[0].via === 'change' && st.path.len - st.s > 30) {
