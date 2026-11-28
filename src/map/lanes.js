@@ -484,6 +484,34 @@ function programme(j) {
     }
     if (!stages.every(safe)) stages = [];
   } else stages = [];
+  // A crossing with a street too many, or set askew, does not sort into two axes - yet most of its streets
+  // still come in facing each other two by two. Each such pair runs together, as above; an approach with
+  // none facing it runs alone. (only where no two movements released together get in each other's way)
+  let odd = !stages.length;
+  if (!stages.length) {
+    for (const m of j.moves) { m.yields = false; m.priority = 3; }
+    const facing = a => { let best = null, least = -0.7; for (const o of entering) { const dot = o.dir[0] * a.dir[0] + o.dir[1] * a.dir[1]; if (o !== a && dot < least) { least = dot; best = o; } } return best; };
+    const lists = [], seen = new Set();
+    for (const a of entering) {
+      if (seen.has(a)) continue;
+      const o = facing(a), pair = o && !seen.has(o) && facing(o) === a;
+      lists.push(pair ? [a, o] : [a]);
+      seen.add(a);
+      if (pair) seen.add(o);
+    }
+    if (lists.length >= 2 && lists.length < entering.length) {
+      const was = j.moves.map(m => m.opposed);
+      for (const list of lists) {
+        for (const a of list) for (const m of movesOf(a)) m.opposed = m.turn === 'L' && list.some(o => o !== a && o.turns.some(t => t !== 'L'));
+        const opposed = list.filter(a => movesOf(a).some(m => m.opposed)), lead = opposed.some(a => a.entries.length >= 2);
+        if (lead) stages.push({ through: [], left: opposed, dur: T.left });
+        else for (const a of opposed) for (const m of movesOf(a)) if (m.opposed) { m.yields = true; m.priority = 2; }
+        stages.push({ through: list, left: lead ? list.filter(a => !opposed.includes(a)) : list, dur: list.some(a => a.rank === top) && top >= 3 ? T.major : T.minor });
+      }
+      // (and only if that makes fewer stages than giving each approach its own)
+      if (!stages.every(safe) || stages.length >= entering.length) { stages = []; j.moves.forEach((m, i) => { m.opposed = was[i]; }); }
+    }
+  }
   // Odd-shaped junctions: each approach in turn, straight and left together.
   if (!stages.length) {
     for (const m of j.moves) { m.yields = false; m.priority = 3; }
@@ -507,7 +535,7 @@ function programme(j) {
     arm.arrow = movesOf(arm).some(m => m.turn === 'L' && !m.yields) && stages.some(st => st.left.includes(arm) && (st.split || !st.through.includes(arm)));
   }
   const seed = Math.abs(Math.sin(j.x * 12.9898 + j.z * 78.233) * 43758.5453) % 1;
-  return { stages, steps, cycle: t, offset: seed * t };
+  return { stages, steps, cycle: t, offset: seed * t, odd };
 }
 
 // Is anyone on the crossings this movement passes over - the one ahead of its stop line, the one it leaves
@@ -564,9 +592,14 @@ export function signalState(junction, time) {
 // `now` of this state at the moment of asking, and lapse after a second and a half.
 // The state is kept on the junction and moved on from call to call, so there must be one clock asking.
 export function respond(graph) {
-  for (const j of graph.junctions) if (j.control === 'signal' && j.signal.stages[0].split && !j.signal.live) j.signal.live = { k: -1, since: 0, end: 0, t: 0, out: null };
+  for (const j of graph.junctions) {
+    if (j.control !== 'signal' || !j.signal.odd || j.signal.live) continue;
+    j.signal.top = Math.max(...j.arms.filter(a => a.entries.length).map(a => a.rank));
+    j.signal.live = { k: -1, since: 0, end: 0, t: 0, out: null };
+  }
 }
 const SHORTEST = 6;            // seconds of green before it may be cut short
+const LONGER = 1.3;            // how much longer than its fixed time a main road's green may run
 function responsive(j, time) {
   const sig = j.signal, run = sig.live;
   if (run.out && run.t === time) return run.out;
@@ -581,14 +614,20 @@ function responsive(j, time) {
     run.end = 0;
   }
   run.t = time;
-  const cars = arm => arm.called > time - 1.5 || arm.entries.some(l => l.cars && l.cars.some(c => l.len - c.s < 70));
-  const driven = stage => stage.through.some(cars) || stage.left.some(cars);
+  const near = l => !!l.cars && l.cars.some(c => l.len - c.s < 70);
+  const cars = arm => arm.called > time - 1.5 || arm.entries.some(near);
+  // (a stage for turning left only is wanted by those in a lane that turns left, not by the whole approach)
+  const turning = arm => arm.called > time - 1.5 || arm.entries.some(l => l.out.some(m => m.turn === 'L') && near(l));
+  const driven = stage => (stage.through.length ? stage.through.some(cars) || stage.left.some(cars) : stage.left.some(turning));
   // (someone on foot is waiting for a stage if it lets them across and the stage now running does not)
   const wanted = (stage, running) => driven(stage) || j.arms.some(a => a.wanted > time - 1.5 && stage.walk.includes(a) && !(running && running.walk.includes(a)));
   for (let turns = 0; turns < 8; turns++) {
     const step = sig.steps[run.k], gone = time - run.since;
     if (step.kind === 'green') {
-      if (!run.end && gone >= SHORTEST && (gone >= step.dur || !driven(step.stage)) && sig.stages.some(s => s !== step.stage && wanted(s, step.stage))) {
+      // (a main road keeps its green a while longer than the fixed round gave it, as long as cars are still
+      // coming on it: its queue then clears in one go, where it used to take two rounds)
+      const longest = step.dur * (step.stage.through.some(a => a.rank >= sig.top) ? LONGER : 1);
+      if (!run.end && gone >= SHORTEST && (gone >= longest || !driven(step.stage)) && sig.stages.some(s => s !== step.stage && wanted(s, step.stage))) {
         // (people crossing are given their warning first)
         run.end = time + (step.stage.walk.length ? T.flash : 0);
       }
