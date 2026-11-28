@@ -149,7 +149,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
 
   // ---------- state ----------
   const st = {
-    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, rejoin: false, target: null, pick: 0, orbit: 0, spin: 0, spins: 0, pursue: false, backSteer: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
+    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, seen: new Map(), seenOn: null, rejoin: false, target: null, pick: 0, orbit: 0, spin: 0, spins: 0, pursue: false, backSteer: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
     // what it is doing and seeing, for the display: status text, the speed it is keeping (m/s), the path ahead,
     // the car it is following, the light ahead
     view: { status: '', reason: '', set: 0, ahead: [], lead: null, lamp: null, stopIn: Infinity, cars: [], people: [] },
@@ -232,6 +232,10 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     out = out.filter(m => m.turn !== 'U' || m.to.count >= 2);                                    // (nor turning round where there is not the room)
     const on = out.filter(m => leadsOn(m.to));
     if (on.length) out = on;
+    // (and not into a lane it has been along in the last few minutes, if there is another way: straight on
+    // round a small roundabout is the roundabout itself, and it would go round it for ever)
+    const fresh = out.filter(m => !(st.seen.get(m.to) > st.clock - 300));
+    if (fresh.length) out = fresh;
     return out.find(m => m.turn === 'S') || out.find(m => m.turn === 'R') || out.find(m => m.turn === 'L') || out[0] || null;
   };
 
@@ -260,6 +264,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     st.pick = 0;
     st.car = car;
     st.turn = null;
+    st.seen.clear();
+    st.seenOn = null;
     for (const e of st.avoid) blocked.delete(e[0]);             // (ways given up for a while on an earlier drive come back)
     st.avoid = [];
     st.forPeople = st.noHoldFor = st.aside = st.orbit = st.spin = st.spins = st.backSteer = st.back = st.idle = st.fails = st.backs = st.hook = st.askew = st.hookFor = st.long = st.waits = st.rounds = 0;
@@ -504,6 +510,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       arrived(reached);
     }
 
+    // (the lanes it has driven along, and when)
+    if (!st.path.turn && st.seenOn !== st.path) { st.seenOn = st.path; st.seen.set(st.path, st.clock); }
     // --- a lane change the plan asks for, when the lane beside is clear
     let changing = 0;
     if (!st.path.turn && st.plan.length && st.plan[0].via === 'change' && st.path.len - st.s > 30) {
