@@ -147,7 +147,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
 
   // ---------- state ----------
   const st = {
-    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, rejoin: false, target: null, pick: 0, orbit: 0, spin: 0, pursue: false, backSteer: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
+    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, rejoin: false, target: null, pick: 0, orbit: 0, spin: 0, spins: 0, pursue: false, backSteer: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
     // what it is doing and seeing, for the display: status text, the speed it is keeping (m/s), the path ahead,
     // the car it is following, the light ahead
     view: { status: '', reason: '', set: 0, ahead: [], lead: null, lamp: null, stopIn: Infinity, cars: [], people: [] },
@@ -258,7 +258,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     st.pick = 0;
     st.car = car;
     st.turn = null;
-    st.forPeople = st.noHoldFor = st.aside = st.orbit = st.spin = st.backSteer = st.back = st.idle = st.fails = st.backs = st.hook = st.askew = st.hookFor = st.long = st.waits = st.rounds = 0;
+    st.forPeople = st.noHoldFor = st.aside = st.orbit = st.spin = st.spins = st.backSteer = st.back = st.idle = st.fails = st.backs = st.hook = st.askew = st.hookFor = st.long = st.waits = st.rounds = 0;
     Object.assign(st, { on: true, path: lane, s: project(lane, car.x, car.z).s, hold: null, halted: false, arriving: false, waited: 0, lost: false, shift: 0, nudge: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0 });
     replan(car);
     say(st.rejoin ? '자율주행 켜짐 · 가까운 차로로 들어갑니다' : st.goal ? `자율주행 켜짐 · ${st.goal.name}까지` : '자율주행 켜짐 · 길을 따라 달립니다');
@@ -374,7 +374,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
         });
         found.sort((a, b) => a.score - b.score);
         let best = found[0] || null;
-        for (let i = 0; i < found.length && i < 40; i++) if (open(found[i].x, found[i].z)) { best = found[i]; best.clear = true; break; }
+        for (let i = 0; i < found.length && i < 120; i++) if (open(found[i].x, found[i].z)) { best = found[i]; best.clear = true; break; }
         st.target = best;
       }
       const tg = st.target;
@@ -409,7 +409,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
           st.orbit += dt;
           if (st.orbit > 2.5) {
             st.orbit = 0;
-            if (++st.backs > 6) { disengage('도로로 들어갈 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return inp; }
+            if (++st.spins > 6) { disengage('도로로 들어갈 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return inp; }
             st.back = 6.8;
             st.backSteer = -Math.sign(bearing);
           }
@@ -436,6 +436,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       // (having backed off, it stands a few seconds: those it was in the way of get past)
       if (solid) st.back = Math.min(st.back, 5);
       if (st.back <= 5) st.backSteer = 0;
+      // (still rolling forward: it pulls up first, the pedal let go, or reverse would never be taken - and the time for backing is not spent meanwhile)
+      if (st.back > 5 && car.vf > 0.4) { st.back += dt; return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn }; }
       return st.back > 5 ? { up: 0, down: car.vf > -1.1 ? 0.3 : 0, steer: st.backSteer, handbrake: false, horn: inp.horn } : { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn };
     }
     const speed = Math.hypot(car.vx, car.vz), v = Math.max(0, car.vf), spec = car.spec, front = spec.L / 2 + 0.6;
@@ -561,7 +563,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       if (go && move.conflicts.some(o => o.cars.length > 0 || o.held > 0 && before(o))) { go = false; reason = '양보'; }
       // room on the far side
       if (go && move.to.cars.some(c => c.s < spec.L + 3 && c.v < 1)) { go = false; reason = '앞이 막힘'; }
-      if (go && toLine < v * v / (2 * COMFORT) + 10 && !(st.noHoldFor > 0 && st.noHold === move)) { release(); move.held++; st.hold = move; } else if (!go) stopAt(Math.max(0, toLine - (move.from.setback || 0)), reason);       // (short of the line where the line lies in the path of cars crossing)
+      if (go && toLine < v * v / (2 * COMFORT) + 10 && !(st.noHoldFor > 0 && st.noHold === move)) { release(); move.held++; st.hold = move; } else if (!go) stopAt(Math.max(0, toLine - (v < 1.5 || v * v / (2 * COMFORT) < toLine - (move.from.setback || 0) ? move.from.setback || 0 : 0)), reason);       // (short of the line where the line lies in the path of cars crossing)
       // a long wait at a junction without lights: creep out, as a driver would
       st.waited = !go && v < 0.3 && !signalled ? st.waited + dt : 0;
       // (and sooner when those it gives way to are all standing still: in a narrow mouth they are waiting for
@@ -626,7 +628,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
         if (!st.goal && !st.path.turn) { const other = beside(st.path).find(o => !blocked.has(o)); if (other && blocked.has(st.path)) st.plan = [{ lane: other, via: 'change' }]; }
       }
     } else { st.stuck = 0; if (v > 4) st.fails = 0; }
-    if (v > 4 && (st.moved = (st.moved || 0) + v * dt) > 40) { st.backs = 0; st.moved = 0; st.rounds = 0; st.waits = 0; }       // (well clear of the place)
+    if (v > 4 && (st.moved = (st.moved || 0) + v * dt) > 40) { st.backs = st.spins = 0; st.moved = 0; st.rounds = 0; st.waits = 0; }       // (well clear of the place)
     if (st.arriving) stopAt(Math.max(0, 18 - Math.hypot(car.x - st.from[0], car.z - st.from[1])), '도착');
 
     // cars and people on the way
@@ -809,12 +811,13 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     // It keeps moving and gets nowhere: across the lane or well off it for many seconds on end, going round
     // and round a line it cannot turn on to. Standing still it is not, so nothing above would ever end it. It
     // gives the lane up and comes on to the road afresh, running in alongside; after several goes it hands back.
-    const adrift = st.askew > 0.8 || st.off > 2.5;
-    st.spin = adrift ? st.spin + (Math.abs(car.vf) > 0.5 ? dt : 0) : Math.max(0, st.spin - dt * 2);
+    // (off it of its own accord - round something, to one side of a narrow street - is not adrift)
+    const adrift = st.askew > 0.8 || st.off - Math.abs(st.nudge + st.aside) > 2.5;
+    st.spin = adrift ? st.spin + (Math.abs(car.vf) > 0.2 ? dt : 0) : Math.max(0, st.spin - dt * 2);
     if (st.spin > 12 && !st.turn) {
       st.spin = 0;
       release();
-      if (++st.backs > 6) { disengage('차로에 들어서지 못해 자율주행을 끕니다 · 직접 운전해 주세요'); return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn }; }
+      if (++st.spins > 6) { disengage('차로에 들어서지 못해 자율주행을 끕니다 · 직접 운전해 주세요'); return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn }; }
       st.rejoin = true;
       st.target = null;
       st.pick = st.orbit = st.idle = 0;

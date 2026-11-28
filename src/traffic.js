@@ -179,22 +179,22 @@ export function createTraffic(graph, options = {}) {
       if (toLine < 35 && (move.turn === 'L' || move.turn === 'R')) car.signal = move.turn;
       v0 = Math.min(v0, Math.sqrt(move.speed * move.speed + 2 * 1.4 * Math.max(0, toLine)));          // slow for the bend ahead
       if (move.arm.give === 'equal' && toLine < 14) v0 = Math.min(v0, 4);
-      if (move.arm.give === 'stop' && toLine < 1.5 && car.v < 0.3) car.halted = true;
+      // (where lanes close in on each other, whoever must wait does so a car's length back, clear of the one going through)
+      // (and where the line itself lies in the path of cars crossing: short of that path)
+      const back = Math.max(move.squeeze ? 7 : 0, path.setback || 0);
+      if (move.arm.give === 'stop' && toLine < 1.5 + back && car.v < 0.3) car.halted = true;
       // leave to cross lapses if the lights have gone red since and there is still room to stop
       if (car.holds && move.junction.control === 'signal' && car.v * car.v / (2 * HARD) < toLine - 0.5
         && signalOf(move.junction).arms[move.arm.id][move.turn === 'L' ? 'left' : 'through'] === 'R') {
         for (const m of [...car.held]) release(car, m);
         car.holds = null;
       }
-      // (where lanes close in on each other, whoever must wait does so a car's length back, clear of the one going through)
-      // (and where the line itself lies in the path of cars crossing: short of that path)
-      const back = Math.max(move.squeeze ? 7 : 0, path.setback || 0);
       if (!car.holds && toLine < car.v * car.v / (2 * BRAKE) + 6 + back) {
         if (clear(car, move, toLine)) {
           for (const m of [move, ...car.beyond]) hold(car, m);
           car.holds = move;
           car.heldAt = time;
-        } else see(toLine - 0.4 + STANDSTILL - back, 0);
+        } else see(toLine - 0.4 + STANDSTILL - Math.min(back, Math.max(0, toLine + 0.5 - car.v * car.v / (2 * BRAKE))), 0);       // (short of the line only if it can still pull up there gently: otherwise at the line, as it always could)
       }
       // the cars ahead across the junction: matters once it has leave to cross, and where the junction is
       // no more than a joint between two streets
