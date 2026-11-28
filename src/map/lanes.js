@@ -400,6 +400,28 @@ export function buildLaneGraph(map, net) {
     const real = j.arms.length >= 3;
     for (const arm of j.arms) arm.crossing = real && !j.knot && !arm.link.short && arm.link.clear[arm.end] >= 3;      // is there a zebra crossing over this arm?
     if (!real) continue;
+    // Where many streets meet at one point a lane may run on to its stop line through the path of cars
+    // crossing from another street: a car waiting at the line then stands in their way, and they, half
+    // across, in its way - neither moves again. Such a lane's waiting place is set back clear of that path.
+    // (paths running alongside the lane - the next lane's, the opposite carriageway's - are not in question)
+    for (const arm of j.arms) for (const lane of arm.entries) {
+      const end = lane.pts.at(-1), [ux, uz] = unit(lane.pts.at(-2), end);
+      let back = 0;
+      for (const m of j.moves) {
+        if (m.arm === arm) continue;
+        for (let d = 7; d > back; d -= 0.5) {
+          const px = end[0] - ux * d, pz = end[1] - uz * d;
+          let hit = false;
+          for (let i = 1; i < m.pts.length && !hit; i++) {
+            const a = m.pts[i - 1], b = m.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.min(1, Math.max(0, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2));
+            hit = Math.hypot(px - a[0] - dx * t, pz - a[1] - dz * t) < 1.9 && Math.abs(dx * ux + dz * uz) / Math.sqrt(l2) < 0.9;
+          }
+          if (hit) { back = d; break; }
+        }
+      }
+      lane.setback = back ? Math.min(lane.len - 6, back + 0.5) : 0;
+      if (!(lane.setback > 0)) lane.setback = 0;
+    }
     // the two arms that make up the main road set the axes: 0 along it, 1 across it
     const main = [...j.arms].sort((a, b) => b.rank - a.rank || b.road.w - a.road.w)[0];
     for (const arm of j.arms) {

@@ -187,7 +187,8 @@ export function createTraffic(graph, options = {}) {
         car.holds = null;
       }
       // (where lanes close in on each other, whoever must wait does so a car's length back, clear of the one going through)
-      const back = move.squeeze ? 7 : 0;
+      // (and where the line itself lies in the path of cars crossing: short of that path)
+      const back = Math.max(move.squeeze ? 7 : 0, path.setback || 0);
       if (!car.holds && toLine < car.v * car.v / (2 * BRAKE) + 6 + back) {
         if (clear(car, move, toLine)) {
           for (const m of [move, ...car.beyond]) hold(car, m);
@@ -235,6 +236,9 @@ export function createTraffic(graph, options = {}) {
         }
         for (const c of others || []) {
           if (c.path === on) continue;
+          // (two different roads drawn leaving a junction almost on top of each other - a ramp beside the street
+          // it rises from: a car coming the other way on the other road is passing, not in the way)
+          if (!on.turn && !c.path.turn && on.road !== c.path.road && c.ux * car.ux + c.uz * car.uz < -0.6) continue;
           // a long vehicle swings wide of its line in a bend, so it keeps further from what stands beside it
           // turning, a car's tail cuts inside its line and a long vehicle's more so: it keeps further from what stands beside it
           const turning = onMove && path.turn !== 'S';
@@ -301,7 +305,8 @@ export function createTraffic(graph, options = {}) {
         car.holds = null;
       }
       car.wait += dt;
-      if (car.why !== 'signal' && car.why !== 'stop') car.jam += dt;
+      // (a wait put down to the lights that outlasts any red is no such thing: two cars each standing for the other, each taking the other's reason)
+      if (car.why !== 'signal' && car.why !== 'stop' || car.wait > 130) car.jam += dt;
       if (car.blocked && car.wait > 5 && time - car.honked > 7) { car.honked = time; events.push({ type: 'honk', x: car.x, z: car.z }); }
     } else car.wait = car.jam = 0;
     poseAt(car.path, car.s, pose);

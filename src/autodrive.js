@@ -547,7 +547,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       } else if (move.arm.give === 'stop' && !st.halted) {
         go = false;
         reason = '일시 정지';
-        if (toLine < 3.2 && v < 0.3) st.halted = true;
+        if (toLine < 3.2 + (move.from.setback || 0) && v < 0.3) st.halted = true;
       }
       if (go && (move.arm.walkers > 0 || move.to.from?.walkers > 0)) { go = false; reason = '보행자 대기'; }
       // Giving way, by the rules the traffic keeps: to whatever is on a path that crosses this one; and to
@@ -561,7 +561,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       if (go && move.conflicts.some(o => o.cars.length > 0 || o.held > 0 && before(o))) { go = false; reason = '양보'; }
       // room on the far side
       if (go && move.to.cars.some(c => c.s < spec.L + 3 && c.v < 1)) { go = false; reason = '앞이 막힘'; }
-      if (go && toLine < v * v / (2 * COMFORT) + 10 && !(st.noHoldFor > 0 && st.noHold === move)) { release(); move.held++; st.hold = move; } else if (!go) stopAt(Math.max(0, toLine), reason);
+      if (go && toLine < v * v / (2 * COMFORT) + 10 && !(st.noHoldFor > 0 && st.noHold === move)) { release(); move.held++; st.hold = move; } else if (!go) stopAt(Math.max(0, toLine - (move.from.setback || 0)), reason);       // (short of the line where the line lies in the path of cars crossing)
       // a long wait at a junction without lights: creep out, as a driver would
       st.waited = !go && v < 0.3 && !signalled ? st.waited + dt : 0;
       // (and sooner when those it gives way to are all standing still: in a narrow mouth they are waiting for
