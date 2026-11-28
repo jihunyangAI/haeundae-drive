@@ -257,6 +257,44 @@ function shapeRoads(map, grid, land, nx, nz) {
       }
     }
   }
+  // Two roads on the ground that run close beside each other - coming together towards a junction, or one
+  // street mapped as two carriageways along a hillside - are each cut level across their own width, and
+  // with nothing to say otherwise each at the height of the hill under it: a bank as steep as a wall
+  // between them, running up into the lanes at their edges. Points of the two that lie side by side are
+  // tied together: at one height where the carriageways touch, and no further apart than a gentle bank
+  // allows where there is a strip of ground between them.
+  // (the ties even out the lie of the land; they do not hand on what one road alone must do - sink to an
+  // underpass, keep clear of a bridge over it: those are worked out along the roads themselves)
+  const plain = edges.map(list => list.slice());
+  {
+    const CELL = 16, BANK = 12, cells = new Map(), key = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    const flat = lines.filter(l => !l.road.dk && !l.underpass);
+    flat.forEach((line, li) => line.pts.forEach((q, k) => { const c = key(q[0], q[1]); if (!cells.has(c)) cells.set(c, []); cells.get(c).push([li, k]); }));
+    const along = (line, k) => { const u = line.pts[Math.max(0, k - 1)], v = line.pts[Math.min(line.pts.length - 1, k + 1)], l = distance(u, v) || 1; return [(v[0] - u[0]) / l, (v[1] - u[1]) / l]; };
+    flat.forEach((a, ai) => {
+      for (let i = 0; i < a.pts.length; i++) {
+        const q = a.pts[i], da = along(a, i), cx = Math.floor(q[0] / CELL), cz = Math.floor(q[1] / CELL), best = new Map();
+        for (let gx = cx - 2; gx <= cx + 2; gx++) for (let gz = cz - 2; gz <= cz + 2; gz++) {
+          for (const [bi, k] of cells.get(`${gx},${gz}`) || []) {
+            if (bi <= ai) continue;
+            const b = flat[bi], r = b.pts[k], vx = r[0] - q[0], vz = r[1] - q[1], d = Math.hypot(vx, vz);
+            if (d < 0.5 || d > (a.road.w + b.road.w) / 2 + 1 + BANK) continue;
+            // (beside each other, not one following on from the other or crossing it)
+            const db = along(b, k);
+            if (Math.abs(vx * da[0] + vz * da[1]) > d * 0.5 || Math.abs(vx * db[0] + vz * db[1]) > d * 0.5) continue;
+            if (!best.has(bi) || best.get(bi)[1] > d) best.set(bi, [k, d]);
+          }
+        }
+        for (const [bi, [k, d]] of best) {
+          const b = flat[bi], m = nodeOf[a.at + i], n = nodeOf[b.at + k];
+          if (m === n) continue;
+          const rise = 0.3 + Math.max(0, d - (a.road.w + b.road.w) / 2 - 1) * 0.15;
+          edges[m].push(n, rise);
+          edges[n].push(m, rise);
+        }
+      }
+    });
+  }
   // The highest heights that are nowhere above `values` and nowhere steeper than the limit:
   // every node may be at most its neighbour's height plus the rise allowed between them.
   // (links: which graph to follow - the roads with the rise allowed along them, unless told otherwise)
@@ -403,7 +441,7 @@ function shapeRoads(map, grid, land, nx, nz) {
     }
   }
   // floors: the least height of some nodes. What is linked to them rises to meet them, as it sinks to meet the caps.
-  const raised = under(floors.map(v => -v)), capped = under(caps), level = new Float32Array(nodeCount);
+  const raised = under(floors.map(v => -v), plain), capped = under(caps, plain), level = new Float32Array(nodeCount);
   for (let n = 0; n < nodeCount; n++) level[n] = Math.min(Math.max(natural[n], -raised[n]), capped[n]);
   const h = new Float32Array(count), unbuilt = new Float32Array(count);       // per sample: as built, and as it would lie with nothing built
   for (let i = 0; i < count; i++) { h[i] = rides[i] ? riding[i] : level[nodeOf[i]]; unbuilt[i] = natural[nodeOf[i]]; }
@@ -458,7 +496,10 @@ function shapeRoads(map, grid, land, nx, nz) {
           const d = Math.hypot(map.x0 + i * GROUND_CELL - x, map.z0 + j * GROUND_CELL - z);
           if (d >= reach) continue;
           const w = d <= flat ? 1 : 1 - (d - flat) / ease, c = j * nx + i;
-          if (road.dk && d <= flat) land[c] = 1;            // an abutment stands on made ground, even at the water's edge
+          // (an abutment stands on made ground, even at the water's edge - and so does a road along the shore:
+          // left as sea, the ground beside it would drag its seaward lane down into the water)
+          // (out to the next point of the ground grid beyond its edge, or the surface, drawn between that point and the road, still falls away under it)
+          if (!land[c] && d <= flat + GROUND_CELL * 0.8 && !(levelOf(road) < 0)) { land[c] = 1; grid[c] = Math.max(LAND_MIN, height); }
           const share = w ** 6 * rank * boost;      // where two roads are close, the nearer one decides, and a street beats a driveway
           sum[c] += share * height;
           weight[c] += share;

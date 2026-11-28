@@ -706,7 +706,13 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     // (and coming up to a junction or a queue it is on its own side too: standing in the middle of the
     // street there, it is in the way of whatever turns in, and gets shoved)
     const tuck = stopIn < 30 || (lead && gap < 15);
-    const keep = dodge ? Math.max(-1.4, Math.min(Math.max(middle + 0.5, 1.4), st.aside + dodge)) : squeeze ? (middle ? Math.min(middle, 0.2) : -0.25) : tuck ? Math.min(middle, 0.2) : middle;      // (not right onto the lane's line: on a four-metre street that puts the car's side over the edge, where the posts stand)
+    let keep = dodge ? Math.max(-1.4, Math.min(Math.max(middle + 0.5, 1.4), st.aside + dodge)) : squeeze ? (middle ? Math.min(middle, 0.2) : -0.25) : tuck ? Math.min(middle, 0.2) : middle;      // (not right onto the lane's line: on a four-metre street that puts the car's side over the edge, where the posts stand)
+    // (not over to a side where the ground falls away - the bank between two roads that come together at
+    // different heights: a car set down on that slides off it, brake or no brake)
+    if (Math.abs(keep) > 0.3 && !(st.path.turn ? st.path.to.level : st.path.level)) {
+      const e = Math.sign(keep) * (spec.W / 2 + 0.5) + (keep - st.aside);
+      if (world.surface(car.x + hc * e, car.z - hs * e) - car.y < -0.6) keep = Math.sign(keep) === Math.sign(st.aside) ? st.aside * 0.5 : 0;
+    }
     st.keep = keep;
     st.aside += Math.max(-1.1 * dt, Math.min(1.1 * dt, keep - st.aside));
     // (slowly; and at a crawl if it is nearly here and the car is not yet over on its own side)
@@ -741,7 +747,13 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     const still = v < 0.25 && (stopIn < 2.5 || gap < 3);
     const out = { up: 0, down: 0, steer: 0, handbrake: false, horn: inp.horn };
     if (still) out.handbrake = true;                           // (a fresh press of the brake at rest would select reverse)
-    else if (acc >= 0) out.up = Math.min(1, acc / 1.8 * 0.85 + (v < 1 ? 0.12 : 0));
+    else if (acc >= 0) {
+      // (uphill the pedal has the slope to hold as well, or the car, meaning only to creep, rolls back down it)
+      const climb = Math.max(0, car.gx * hs + car.gz * hc) * 9.81;
+      out.up = Math.min(1, (acc + climb) / 1.8 * 0.85 + (v < 1 ? 0.12 : 0));
+      // (rolling back all the same: held if it barely means to move, driven firmly if it does)
+      if (car.vf < -0.15) { if (acc < 0.3) { out.up = 0; out.handbrake = true; } else out.up = Math.max(out.up, 0.7); }
+    }
     else if (v > 0.6) out.down = Math.min(1, -acc / 6.5);          // (slower than this the handbrake does it: a press of the brake near rest selects reverse)
     else out.handbrake = true;
 
