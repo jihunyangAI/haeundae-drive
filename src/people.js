@@ -43,7 +43,11 @@ export function createPeople(walks, options = {}) {
   function mayCross(p, edge, cars, player) {
     const arm = edge.arm, j = arm.junction, mx = (edge.a.x + edge.b.x) / 2, mz = (edge.a.z + edge.b.z) / 2;
     if (j.control === 'signal' && signalOf(j).arms[arm.id].walk !== 'walk') return false;
-    for (const m of over(arm)) if (m.held > 0 || m.cars?.length) return false;          // a car is on its way across
+    // a car is on its way across. (With the walk signal showing, one that has only been given leave to turn and
+    // is not yet in the junction does not keep people on the kerb: it is the one that gives way, and a stream
+    // of turning cars would otherwise hold them there for the whole of their green.)
+    const walk = j.control === 'signal';
+    for (const m of over(arm)) if (m.cars?.length || (m.held > 0 && !(walk && m.arm !== arm && m.turn !== 'S' && m.from.cars.every(c => c.holds !== m || c.v < 1)))) return false;       // (one already rolling up to its turn is let go first)
     if (player && Math.hypot(player.x - mx, player.z - mz) < 18 && Math.hypot(player.vx, player.vz) > 2) return false;
     if (j.control !== 'signal') {
       // no lights: wait for a gap. Someone who has waited a long time steps out once nothing is close.

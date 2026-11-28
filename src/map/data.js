@@ -475,7 +475,7 @@ function shapeRoads(map, grid, land, nx, nz) {
   const sum = new Float32Array(grid.length), weight = new Float32Array(grid.length), most = new Float32Array(grid.length);
   const cuts = [];
   for (const { road, pts, at } of lines) {
-    const flat = road.w / 2 + SHOULDER, rank = road.k === 'service' ? 0.02 : 1;
+    const flat = Math.max(road.w / 2 + SHOULDER, GROUND_CELL * 1.2), rank = road.k === 'service' ? 0.02 : 1;
     let run = null;
     pts.forEach(([x, z], k) => {
       // of a bridge only the first and last few metres are on the ground: its abutments (where it has any)

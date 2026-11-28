@@ -252,7 +252,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     // came in by, as a driver following the road would - not round and round, and not off at the first turning.
     if (st.entry && onRing(lane)) {
       const ways = lane.out.filter(m => !blocked.has(m) && !blocked.has(m.to)), stay = ways.find(m => onRing(m.to));
-      let best = null, most = stay ? 0.5 : -Infinity;
+      // (once round, any way off will do)
+      let best = null, most = stay && !(st.seen.get(stay.to) > st.clock - 300) ? 0.45 : -Infinity;
       for (const m of ways) {
         if (onRing(m.to) || !leadsOn(m.to)) continue;
         const a = m.to.pts[0], b = m.to.pts.at(-1), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dot = ((b[0] - a[0]) * st.entry[0] + (b[1] - a[1]) * st.entry[1]) / l;
