@@ -40,10 +40,33 @@ export async function createWorld(dir) {
   // Waves: the surface stays flat, but the way it catches the light moves - a few trains of ripples
   // crossing each other, worked out from where each point of the water is.
   const seaTime = { value: 0 };
+  // How near the land each point of the water is, as a picture laid over the whole map (a point every ten
+  // metres; 1 at the shore, 0 from seventy metres out): the water is paler over the shallows, and lines of
+  // foam run in to the shore and break along it.
+  const SHORE_CELL = 10, SHORE_REACH = 7, sx = Math.ceil((map.x1 - map.x0) / SHORE_CELL), sz = Math.ceil((map.z1 - map.z0) / SHORE_CELL);
+  const far = new Uint8Array(sx * sz).fill(SHORE_REACH);
+  for (let j = 0; j < sz; j++) for (let i = 0; i < sx; i++) if (ground(map.x0 + (i + 0.5) * SHORE_CELL, map.z0 + (j + 0.5) * SHORE_CELL) > 0.15) far[j * sx + i] = 0;
+  // (distance in cells to the nearest land, there and back over the grid)
+  for (let pass = 0; pass < 2; pass++) {
+    for (let n = 0; n < sx * sz; n++) {
+      const k = pass ? sx * sz - 1 - n : n, i = k % sx, step = pass ? 1 : -1;
+      let d = far[k];
+      if (i + step >= 0 && i + step < sx) d = Math.min(d, far[k + step] + 1);
+      if (k + step * sx >= 0 && k + step * sx < sx * sz) d = Math.min(d, far[k + step * sx] + 1);
+      far[k] = d;
+    }
+  }
+  const shoreMap = new THREE.DataTexture(Uint8Array.from(far, d => Math.round(255 * (1 - d / SHORE_REACH))), sx, sz, THREE.RedFormat, THREE.UnsignedByteType);
+  shoreMap.magFilter = shoreMap.minFilter = THREE.LinearFilter;
+  shoreMap.unpackAlignment = 1;
+  shoreMap.needsUpdate = true;
+  const shoreBox = new THREE.Vector4(map.x0, map.z0, sx * SHORE_CELL, sz * SHORE_CELL);
   sea.material.onBeforeCompile = shader => {
     shader.uniforms.uSeaTime = seaTime;
+    shader.uniforms.uShore = { value: shoreMap };
+    shader.uniforms.uShoreBox = { value: shoreBox };
     shader.vertexShader = `varying vec3 vSeaAt;\n${shader.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vSeaAt = (modelMatrix * vec4(position, 1.0)).xyz;');
-    shader.fragmentShader = `uniform float uSeaTime;\nvarying vec3 vSeaAt;\n${shader.fragmentShader}`.replace(
+    shader.fragmentShader = `uniform float uSeaTime;\nuniform sampler2D uShore;\nuniform vec4 uShoreBox;\nvarying vec3 vSeaAt;\n${shader.fragmentShader}`.replace(
       '#include <normal_fragment_begin>',
       `#include <normal_fragment_begin>
   {
@@ -58,6 +81,14 @@ export async function createWorld(dir) {
     float calm = 1.0 / (1.0 + length(vViewPosition) * 0.004);
     normal = normalize((viewMatrix * vec4(normalize(vec3(-slope.x * calm, 1.0, -slope.y * calm)), 0.0)).xyz);
     diffuseColor.rgb *= 1.0 + 0.06 * swell * calm;
+    // the shallows and the surf
+    vec2 suv = (q - uShoreBox.xy) / uShoreBox.zw;
+    float near = suv.x < 0.0 || suv.y < 0.0 || suv.x > 1.0 || suv.y > 1.0 ? 0.0 : texture2D(uShore, suv).r;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.66, 0.68), smoothstep(0.15, 0.95, near) * 0.7);
+    float ragged = sin(q.x * 0.19 + q.y * 0.13) * 0.9 + sin(q.x * 0.071 - q.y * 0.11 + 1.7) * 1.3;
+    float roll = sin(near * 15.0 - uSeaTime * 0.8 + ragged);
+    float foam = smoothstep(0.82, 1.0, roll) * smoothstep(0.35, 0.8, near) * 0.55 + smoothstep(0.86, 0.97, near + 0.03 * sin(uSeaTime * 1.1 + ragged * 2.0)) * 0.8;
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.96, 0.96), clamp(foam, 0.0, 1.0) * (0.4 + 0.6 * calm));
   }`,
     );
   };

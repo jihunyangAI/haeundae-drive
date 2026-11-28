@@ -510,7 +510,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       const target = st.plan[0].lane, here = project(target, car.x, car.z), side = target.index > st.path.index ? -1 : 1;     // lanes count from the centre line outward: a higher number is further right
       changing = side;
       const clear = !traffic.cars.some(c => c.path === target && c.s > here.s - 14 - c.v * 1.2 && c.s < here.s + 12 + v * 0.8);
-      if (clear) { st.path = target; st.s = here.s; st.plan.shift(); }
+      // (one lane at a time: the next is not begun until the car is settled in this one, or it would cut straight across two)
+      if (clear && st.off - Math.abs(st.nudge + st.aside) < 1.2) { st.path = target; st.s = here.s; st.plan.shift(); }
     }
 
     // --- what lies ahead

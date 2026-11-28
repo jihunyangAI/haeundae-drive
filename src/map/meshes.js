@@ -178,5 +178,37 @@ export function buildWaterfront(zone, hAt) {
     return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2).translate(0, 1.2, 0);
   });
   if (piers.length) group.add(new THREE.Mesh(mergeGeometries(piers), once('pier', () => new THREE.MeshLambertMaterial({ color: 0x8d8a82, side: THREE.DoubleSide }))));
+  // Where the land ends at the water - a sea wall under a road, a made bank - rocks are heaped against it,
+  // as they are along this coast. (not on the beaches, which run down into the water of themselves)
+  // (nor against a pier or a breakwater, which stand in the water on their own)
+  const beaches = zone.areas.filter(a => a.k === 'beach' || a.k === 'pier' || a.k === 'breakwater'), rocks = [];
+  const chance = (x, z, k) => { const v = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453; return v - Math.floor(v); };
+  for (let x = zone.x0; x < zone.x1; x += GROUND_CELL) {
+    for (let z = zone.z0; z < zone.z1; z += GROUND_CELL) {
+      const h = hAt(x, z);
+      if (h < 0.9) continue;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const low = hAt(x + dx * GROUND_CELL, z + dz * GROUND_CELL);
+        if (low > -1 || beaches.some(a => pointInPolygon(x, z, a.p) || pointInPolygon(x + dx * GROUND_CELL, z + dz * GROUND_CELL, a.p))) continue;
+        for (let k = 0; k < 3; k++) {
+          // along the edge and down the bank, each a little out of line with the next
+          const t = (h - 0.15 * k + 0.25) / (h - low) + 0.08 * (chance(x, z, k + dx * 3 + dz * 7) - 0.5), side = (k - 1) * 1.7 + (chance(z, x, k) - 0.5) * 1.2;
+          const rx = x + dx * GROUND_CELL * t - dz * side, rz = z + dz * GROUND_CELL * t + dx * side;
+          rocks.push([rx, Math.max(-0.3, hAt(rx, rz)) + 0.1, rz, 0.75 + chance(rx, rz, 1) * 0.75, chance(rx, rz, 2) * 6.28, chance(rx, rz, 3)]);
+        }
+        break;             // (once for each point of the shore, whichever way the water lies: a corner gets no more than the rest)
+      }
+    }
+  }
+  if (rocks.length) {
+    const mesh = new THREE.InstancedMesh(once('rock', () => new THREE.DodecahedronGeometry(1, 0)), once('rockMat', () => new THREE.MeshLambertMaterial({ color: 0x8f8d86, flatShading: true })), rocks.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3(), tone = new THREE.Color();
+    rocks.forEach(([x, y, z, size, turn, shade], i) => {
+      mesh.setMatrixAt(i, m.compose(v.set(x, y, z), q.setFromEuler(e.set(turn * 0.4, turn, turn * 0.7)), sc.set(size * 1.15, size * 0.7, size)));
+      mesh.setColorAt(i, tone.setScalar(0.78 + shade * 0.3));
+    });
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
   return group;
 }
