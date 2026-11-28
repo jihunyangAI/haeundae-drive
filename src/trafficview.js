@@ -191,7 +191,7 @@ export function createTrafficKit() {
   }
   // the same car in fewer triangles, for when it is far off (built when first wanted)
   const distant = {};
-  const far = id => (distant[id] ||= buildKind(id, STANDING).whole);
+  const far = id => (distant[id] ||= (standing[id] ||= buildKind(id, STANDING)).whole);
   return { kinds, materials, parkedMesh, far };
 }
 

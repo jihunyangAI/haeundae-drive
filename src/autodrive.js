@@ -33,6 +33,7 @@ function pointAt(path, s, out) {
 
 // world: { lanes (the graph), signalAt(junction), levelAt(x, z, y), heightFor(road) }. traffic: { cars }.
 // people: { people }. guide: { goal }. say(text): tell the driver something.
+const PICKS = [0, 12, -12, 25, -25, 45, -45, 70, -70];
 export function createAutodrive({ world, traffic, people, guide, say = () => {}, arrived = () => {} }) {
   const graph = world.lanes;
   // every lane, findable by where it is
@@ -146,7 +147,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
 
   // ---------- state ----------
   const st = {
-    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, rejoin: false, target: null, pick: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
+    on: false, path: null, s: 0, plan: [], goal: null, planned: 0, hold: null, halted: false, arriving: false, from: [0, 0], waited: 0, last: null, lastS: 0, lost: false, heldStill: 0, signalled: false, rejoin: false, target: null, pick: 0, orbit: 0, spin: 0, pursue: false, backSteer: 0, stuckAt: [0, 0], waits: 0, rounds: 0, long: 0, clock: 0, avoid: [], keep: 0, askew: 0, hookFor: 0, turn: null, hook: 0, backs: 0, fails: 0, back: 0, idle: 0, forPeople: 0, noHold: null, noHoldFor: 0, wide: 0, off: 0, shift: 0, nudge: 0, aside: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0, pastFor: 0, tight: false,
     // what it is doing and seeing, for the display: status text, the speed it is keeping (m/s), the path ahead,
     // the car it is following, the light ahead
     view: { status: '', reason: '', set: 0, ahead: [], lead: null, lamp: null, stopIn: Infinity, cars: [], people: [] },
@@ -257,7 +258,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     st.pick = 0;
     st.car = car;
     st.turn = null;
-    st.forPeople = st.noHoldFor = st.aside = st.back = st.idle = st.fails = st.backs = st.hook = st.askew = st.hookFor = st.long = st.waits = st.rounds = 0;
+    st.forPeople = st.noHoldFor = st.aside = st.orbit = st.spin = st.backSteer = st.back = st.idle = st.fails = st.backs = st.hook = st.askew = st.hookFor = st.long = st.waits = st.rounds = 0;
     Object.assign(st, { on: true, path: lane, s: project(lane, car.x, car.z).s, hold: null, halted: false, arriving: false, waited: 0, lost: false, shift: 0, nudge: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0 });
     replan(car);
     say(st.rejoin ? '자율주행 켜짐 · 가까운 차로로 들어갑니다' : st.goal ? `자율주행 켜짐 · ${st.goal.name}까지` : '자율주행 켜짐 · 길을 따라 달립니다');
@@ -358,18 +359,22 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
           for (let i = 1; i <= n; i++) { let hit = false; world.query(car.x + (x - car.x) * i / n, car.z + (z - car.z) * i / n, r, (nx, nz, pen) => { if (pen > 0.1) hit = true; }, car.y); if (hit) return false; }
           return true;
         };
-        let best = null, score = Infinity;
+        // (the nearest points first; a lane running against the way the car faces counts as further off, the
+        // lane already made for as nearer, so it does not change its mind every second)
+        const was = st.target && st.target.lane, found = [];
         lanesNear(car.x, car.z, 150, lane => {
           if ((lane.level | 0) !== level || lane.len < 12) return;
           const at = project(lane, car.x, car.z);
           if (at.d > 150) return;
-          for (const ds of [0, 12, -12, 25, -25, 45, -45, 70, -70]) {
+          for (const ds of PICKS) {
             const s = Math.min(lane.len - 6, Math.max(2, at.s + ds)), p = pointAt(lane, s, []), d = Math.hypot(p[0] - car.x, p[1] - car.z);
-            if (d + 0 >= score) continue;
-            const clear = open(p[0], p[1]), sc = d + (clear ? 0 : 400);
-            if (sc < score) { score = sc; best = { lane, s, x: p[0], z: p[1], clear }; }
+            const p2 = pointAt(lane, s + 2, []), against = (p2[0] - p[0]) * sn + (p2[1] - p[1]) * cs < 0;
+            found.push({ lane, s, x: p[0], z: p[1], clear: false, score: d + (against ? 15 : 0) - (lane === was ? 4 : 0) });
           }
         });
+        found.sort((a, b) => a.score - b.score);
+        let best = found[0] || null;
+        for (let i = 0; i < found.length && i < 40; i++) if (open(found[i].x, found[i].z)) { best = found[i]; best.clear = true; break; }
         st.target = best;
       }
       const tg = st.target;
@@ -378,7 +383,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       // lane, and on a narrow street never get straight): it aims at a point some way further along, so as
       // to run in alongside, and takes the lane up once it is nearly on it and nearly facing along it.
       const on = project(tg.lane, car.x, car.z);
-      if (on.d < 14 && tg.clear) {
+      if (on.d < 14 && (tg.clear || on.d < 4)) {
         const s2 = Math.min(tg.lane.len - 0.5, on.s + Math.max(7, on.d * 1.6)), q = pointAt(tg.lane, s2, []);
         tg.x = q[0];
         tg.z = q[1];
@@ -387,7 +392,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       const d = Math.hypot(tg.x - car.x, tg.z - car.z);
       const a1 = pointAt(tg.lane, Math.max(0, on.s - 1), []), b1 = pointAt(tg.lane, Math.min(tg.lane.len, on.s + 1), []);
       const facing = Math.abs(wrap(Math.atan2(b1[0] - a1[0], b1[1] - a1[1]) - car.heading));
-      if (on.d < 2.2 && facing < 0.6 || d < 2.5 || tg.lane.len - on.s < 3 && on.d < 5) {                // there: on to the lane
+      if ((on.d < 2.2 || d < 2.5) && facing < 0.6 || tg.lane.len - on.s < 3 && on.d < 5) {             // there: on to the lane (and along it, not across)
         tg.s = on.s;
         st.rejoin = false;
         st.target = null;
@@ -398,11 +403,23 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       } else {
         const bearing = wrap(Math.atan2(tg.x - car.x, tg.z - car.z) - car.heading), speedNow = Math.abs(car.vf);
         // (a point that is beside the car and inside the circle it can turn in would be circled for ever: it backs off first)
-        if (Math.abs(bearing) > 1.3 && d < 9 && speedNow < 2.5 && st.back <= 0) { st.orbit = (st.orbit || 0) + dt; if (st.orbit > 2.5) { st.orbit = 0; st.back = 6.6; } } else st.orbit = 0;
+        // (inside it: nearer than the chord of the tightest circle at that bearing. Each such back-off counts, and
+        // it backs with the wheel turned so that its nose comes round towards the point.)
+        if (Math.abs(bearing) > 0.6 && d < 10 * Math.sin(Math.min(Math.PI / 2, Math.abs(bearing))) && st.back <= 0) {
+          st.orbit += dt;
+          if (st.orbit > 2.5) {
+            st.orbit = 0;
+            if (++st.backs > 6) { disengage('도로로 들어갈 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return inp; }
+            st.back = 6.8;
+            st.backSteer = -Math.sign(bearing);
+          }
+        } else st.orbit = Math.max(0, st.orbit - dt * 0.5);
         // (something right in front - a car, a wall it has turned towards: wait or let the escape below deal with it)
         let stop = false;
         world.query(car.x + sn * (car.spec.L / 2 + 1.2), car.z + cs * (car.spec.L / 2 + 1.2), car.spec.W / 2, (nx, nz, pen) => { if (pen > 0.1) stop = true; }, car.y);
         for (const c of traffic.cars) { const dx = c.x - car.x, dz = c.z - car.z, f = dx * sn + dz * cs; if (f > 0 && f < car.spec.L / 2 + c.len / 2 + 3 && Math.abs(dx * cs - dz * sn) < 2) stop = true; }
+        // (or a person)
+        for (const q of people.people) { const dx = q.x - car.x, dz = q.z - car.z, f = dx * sn + dz * cs; if (f > 0 && f < car.spec.L / 2 + 3.5 && Math.abs(dx * cs - dz * sn) < car.spec.W / 2 + 0.8) stop = true; }
         st.idle = stop || speedNow < 0.2 ? st.idle + dt : 0;
         if (st.idle > 5) { st.idle = 0; st.target = null; st.pick = 0; if (++st.backs > 6) { disengage('도로로 나갈 길이 막혀 자율주행을 끕니다 · 직접 운전해 주세요'); return inp; } st.back = 7.2; }
         const want = Math.abs(bearing) > 0.8 ? 1.5 : 3.2;
@@ -418,7 +435,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       world.query(car.x - bs * reach, car.z - bc * reach, car.spec.W / 2, (nx, nz, pen) => { if (pen > 0.05) solid = true; }, car.y);
       // (having backed off, it stands a few seconds: those it was in the way of get past)
       if (solid) st.back = Math.min(st.back, 5);
-      return st.back > 5 ? { up: 0, down: car.vf > -1.1 ? 0.3 : 0, steer: 0, handbrake: false, horn: inp.horn } : { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn };
+      if (st.back <= 5) st.backSteer = 0;
+      return st.back > 5 ? { up: 0, down: car.vf > -1.1 ? 0.3 : 0, steer: st.backSteer, handbrake: false, horn: inp.horn } : { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn };
     }
     const speed = Math.hypot(car.vx, car.vz), v = Math.max(0, car.vf), spec = car.spec, front = spec.L / 2 + 0.6;
 
@@ -428,11 +446,10 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     if (at.d === Infinity || at.d > 6) { const whole = project(st.path, car.x, car.z); if (whole.d + 1 < at.d) at = whole; }
     st.off = at.d;
     st.wide = Math.max(0, st.wide - dt);                       // turning round, the car swings wider than the line drawn for it
-    if (st.rejoin && at.d < 2.5) st.rejoin = false;                                  // back on a lane
     if (!st.rejoin && at.d > (st.wide > 0 ? 18 : 9)) {                               // well off it (a skid, a shove): find the lane again
       let lane = laneAt(car.x, car.z, car.heading, world.levelAt(car.x, car.z, car.y), 9);
       // (none within reach: it is off the road altogether, and makes its way back to the nearest lane)
-      if (!lane) { lane = nearestLane(car.x, car.z, car.heading, world.levelAt(car.x, car.z, car.y)); if (lane) { st.rejoin = true; say('도로 밖입니다 · 가까운 차로로 들어갑니다'); } }
+      if (!lane) { lane = nearestLane(car.x, car.z, car.heading, world.levelAt(car.x, car.z, car.y)); if (lane) { st.rejoin = true; st.target = null; st.pick = 0; st.orbit = 0; say('도로 밖입니다 · 가까운 차로로 들어갑니다'); } }
       if (!lane) { disengage('자율주행 꺼짐 · 차로를 벗어났습니다'); return inp; }
       release();
       st.path = lane;
@@ -569,8 +586,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     st.scan -= dt;
     if (st.scan <= 0) { st.scan = 0.12; sense(car, v); } else if (st.blockIn < Infinity) st.blockIn = Math.max(0, st.blockIn - v * dt);
     st.nudge += Math.max(-1.2 * dt, Math.min(1.2 * dt, st.shift - st.nudge));
-    if (st.shift) limit = Math.min(limit, st.tight ? 2.5 : 5);
-    if (st.rejoin) limit = Math.min(limit, 3.5);                // (across whatever lies between it and the road: slowly)                 // past something close: gently
+    if (st.shift) limit = Math.min(limit, st.tight ? 2.5 : 5);                 // past something close: gently
     if (st.blockIn < Infinity) {
       // it stands in a lane or turning the car has not started on yet: another way is looked for at once
       // (and if there is none, this one is kept and the car goes up to the thing)
@@ -766,7 +782,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       // Facing well away from the way the lane runs (set down across it, spun round): the rule above would
       // have it swing to and fro across the road. It aims at a point on the line some metres ahead instead,
       // which brings it round in one sweep.
-      if (st.askew > 1) {
+      st.pursue = st.askew > 1 || st.pursue && st.askew > 0.7;         // (once begun it is kept up until the car is nearly round)
+      if (st.pursue) {
         let aim = ahead[ahead.length - 1];
         for (const q of ahead) if (q[2] >= 9) { aim = q; break; }
         out.steer = Math.max(-1, Math.min(1, wrap(Math.atan2(aim[0] - car.x, aim[1] - car.z) - car.heading) * 1.6));
@@ -789,6 +806,23 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     // ways given up for a while come back into use
     st.clock += dt;
     while (st.avoid.length && st.avoid[0][1] < st.clock) blocked.delete(st.avoid.shift()[0]);
+    // It keeps moving and gets nowhere: across the lane or well off it for many seconds on end, going round
+    // and round a line it cannot turn on to. Standing still it is not, so nothing above would ever end it. It
+    // gives the lane up and comes on to the road afresh, running in alongside; after several goes it hands back.
+    const adrift = st.askew > 0.8 || st.off > 2.5;
+    st.spin = adrift ? st.spin + (Math.abs(car.vf) > 0.5 ? dt : 0) : Math.max(0, st.spin - dt * 2);
+    if (st.spin > 12 && !st.turn) {
+      st.spin = 0;
+      release();
+      if (++st.backs > 6) { disengage('차로에 들어서지 못해 자율주행을 끕니다 · 직접 운전해 주세요'); return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn }; }
+      st.rejoin = true;
+      st.target = null;
+      st.pick = st.orbit = st.idle = 0;
+      st.back = 6.8;
+      st.backSteer = 0;
+      say('차로에 바로 서지 못해 다시 들어갑니다');
+      return { up: 0, down: 0, steer: 0, handbrake: false, horn: inp.horn };
+    }
     if (st.idle > 6 || st.long > 70) {
       // Getting out of it, a step further each time: back off a little and stand; back off further; then
       // give this way up for a while and look for another, turning round where it stands if it has to.
