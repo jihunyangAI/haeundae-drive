@@ -207,7 +207,7 @@ export function buildWaterfront(zone, hAt) {
       mesh.setMatrixAt(i, m.compose(v.set(x, y, z), q.setFromEuler(e.set(turn * 0.4, turn, turn * 0.7)), sc.set(size * 1.15, size * 0.7, size)));
       mesh.setColorAt(i, tone.setScalar(0.78 + shade * 0.3));
     });
-    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.receiveShadow = true;           // (they cast none: three thousand of them in the shadow pass cost a tenth of the frame, for shadows that fall in the water)
     group.add(mesh);
   }
   return group;
