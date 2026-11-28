@@ -33,6 +33,8 @@ function pointAt(path, s, out) {
 
 // world: { lanes (the graph), signalAt(junction), levelAt(x, z, y), heightFor(road) }. traffic: { cars }.
 // people: { people }. guide: { goal }. say(text): tell the driver something.
+import { walkersInWay } from './map/lanes.js';
+
 const PICKS = [0, 12, -12, 25, -25, 45, -45, 70, -70];
 export function createAutodrive({ world, traffic, people, guide, say = () => {}, arrived = () => {} }) {
   const graph = world.lanes;
@@ -258,6 +260,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     st.pick = 0;
     st.car = car;
     st.turn = null;
+    for (const e of st.avoid) blocked.delete(e[0]);             // (ways given up for a while on an earlier drive come back)
+    st.avoid = [];
     st.forPeople = st.noHoldFor = st.aside = st.orbit = st.spin = st.spins = st.backSteer = st.back = st.idle = st.fails = st.backs = st.hook = st.askew = st.hookFor = st.long = st.waits = st.rounds = 0;
     Object.assign(st, { on: true, path: lane, s: project(lane, car.x, car.z).s, hold: null, halted: false, arriving: false, waited: 0, lost: false, shift: 0, nudge: 0, blockIn: Infinity, blockOn: null, scan: 0, stuck: 0 });
     replan(car);
@@ -419,7 +423,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
         world.query(car.x + sn * (car.spec.L / 2 + 1.2), car.z + cs * (car.spec.L / 2 + 1.2), car.spec.W / 2, (nx, nz, pen) => { if (pen > 0.1) stop = true; }, car.y);
         for (const c of traffic.cars) { const dx = c.x - car.x, dz = c.z - car.z, f = dx * sn + dz * cs; if (f > 0 && f < car.spec.L / 2 + c.len / 2 + 3 && Math.abs(dx * cs - dz * sn) < 2) stop = true; }
         // (or a person)
-        for (const q of people.people) { const dx = q.x - car.x, dz = q.z - car.z, f = dx * sn + dz * cs; if (f > 0 && f < car.spec.L / 2 + 3.5 && Math.abs(dx * cs - dz * sn) < car.spec.W / 2 + 0.8) stop = true; }
+        for (const q of people.people) { const dx = q.x - car.x, dz = q.z - car.z, f = dx * sn + dz * cs; if (f > 0 && f < car.spec.L / 2 + 2 && Math.abs(dx * cs - dz * sn) < car.spec.W / 2 + 0.3) stop = true; }       // (right in front only: off the road people stand about, and are not all in the way)
         st.idle = stop || speedNow < 0.2 ? st.idle + dt : 0;
         if (st.idle > 5) { st.idle = 0; st.target = null; st.pick = 0; if (++st.backs > 6) { disengage('도로로 나갈 길이 막혀 자율주행을 끕니다 · 직접 운전해 주세요'); return inp; } st.back = 7.2; }
         const want = Math.abs(bearing) > 0.8 ? 1.5 : 3.2;
@@ -551,7 +555,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
         reason = '일시 정지';
         if (toLine < 3.2 + (move.from.setback || 0) && v < 0.3) st.halted = true;
       }
-      if (go && (move.arm.walkers > 0 || move.to.from?.walkers > 0)) { go = false; reason = '보행자 대기'; }
+      if (go && (move.arm.walkers > 0 || move.to.from?.walkers > 0) && walkersInWay(move, people.people)) { go = false; reason = '보행자 대기'; }
       // Giving way, by the rules the traffic keeps: to whatever is on a path that crosses this one; and to
       // one that has leave to cross and is on its way, only where it comes first - at lights, when this is
       // a turn across the oncoming stream and that stream has green; elsewhere, when its road ranks no lower.
@@ -838,7 +842,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
         // (and that only so many times at one place: after the third round it says so and hands back)
         if (++st.rounds > 3) { disengage('움직일 수 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return hold; }
         const lane = st.path.turn ? st.path.to : st.path, ahead1 = st.path.turn ? st.path : nextMove(st.path);
-        if (ahead1 && !blocked.has(ahead1)) { blocked.add(ahead1); st.avoid.push([ahead1, st.clock + 150]); }
+        const given = ahead1 && !blocked.has(ahead1);
+        if (given) { blocked.add(ahead1); st.avoid.push([ahead1, st.clock + 150]); }
         release();
         replan(car);
         const stranded = st.goal ? st.lost : !nextMove(lane);
@@ -850,6 +855,14 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
           st.turn = { to: round, phase: behind ? 0 : 1, t: 0, wait: 0, n: 0 };
           say('길이 막혀 돌려서 다른 길로 갑니다');
         } else if (!stranded) say('다른 길로 돌아갑니다');
+        else if (given) {
+          // (no other way, and no room to turn: giving the only way up would leave it at a dead end of its own making.
+          // The way is kept, and it waits on where it is.)
+          blocked.delete(ahead1);
+          st.avoid = st.avoid.filter(e => e[0] !== ahead1);
+          replan(car);
+          say('다른 길이 없어 기다립니다');
+        }
         return hold;
       }
       // (no room behind, or it has already backed a fair way from where this began: it waits, and the step is not counted)

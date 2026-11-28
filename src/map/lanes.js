@@ -510,6 +510,29 @@ function programme(j) {
   return { stages, steps, cycle: t, offset: seed * t };
 }
 
+// Is anyone on the crossings this movement passes over - the one ahead of its stop line, the one it leaves
+// the junction by - in its way? Somebody at the far end of a long crossing, walking off it or not yet near,
+// does not hold a turning car: only those within a few metres of the line it will drive.
+// people: [{ x, z, edge }] as the people simulation keeps them.
+export function walkersInWay(move, people, reach = 4.5) {
+  const a = move.arm, b = move.to.from;
+  if (!(a.walkers > 0) && !(b && b.walkers > 0)) return false;
+  const to = move.to.pts;
+  for (const p of people) {
+    if (p.edge?.kind !== 'cross' || (p.edge.arm !== a && p.edge.arm !== b)) continue;
+    const near = (pts, last) => {
+      for (let i = 1; i <= last; i++) {
+        const u = pts[i - 1], v = pts[i], dx = v[0] - u[0], dz = v[1] - u[1], l2 = dx * dx + dz * dz || 1, t = Math.min(1, Math.max(0, ((p.x - u[0]) * dx + (p.z - u[1]) * dz) / l2));
+        if (Math.hypot(p.x - u[0] - dx * t, p.z - u[1] - dz * t) < reach) return true;
+      }
+      return false;
+    };
+    // (the crossing ahead of the stop line may lie a little short of where the movement begins: the end of the lane counts too)
+    if (near(move.pts, move.pts.length - 1) || near(to, Math.min(to.length - 1, 3)) || near(move.from.pts.slice(-2), 1)) return true;
+  }
+  return false;
+}
+
 // What a signalised junction shows at `time` (seconds). Returns { step, remain, arms }, where arms[arm.id]
 // is { through, left: 'G' | 'Y' | 'R', walk: 'walk' | 'flash' | 'stop' } - the lamp for going straight
 // or right, the lamp for turning left, and the signal for people crossing that arm.

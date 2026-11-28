@@ -1,7 +1,7 @@
 // Other cars: they follow the lanes of src/map/lanes.js, keep their distance, obey signals and the
 // priority rules at junctions, and give way to the player's car. No rendering in here (see
 // trafficview.js), so tools/check-traffic.mjs can run it under Node.
-import { signalState } from './map/lanes.js';
+import { signalState, walkersInWay } from './map/lanes.js';
 import { limitOf } from './map/network.js';
 
 // What drives around. len, wid in metres; weight: how common; major: only on through streets.
@@ -123,7 +123,8 @@ export function createTraffic(graph, options = {}) {
       if (lamp === 'Y' && car.v * car.v / (2 * HARD) < toLine) { car.why = 'signal'; return false; }
     } else if (!later && arm.give === 'stop' && !car.halted) { car.why = 'stopline'; return false; }
     // people on the zebra crossing ahead of the stop line, or on the one it will leave the junction over
-    if (move.arm.walkers > 0 || move.to.from.walkers > 0) { car.why = 'people'; return false; }
+    // (those of them near the line it will drive: a crossing is long, and somebody at its far end is not in the way)
+    if ((move.arm.walkers > 0 || move.to.from.walkers > 0) && walkersInWay(move, crowd)) { car.why = 'people'; return false; }
     // room to clear the junction on the far side
     const to = move.to;
     let room = to.len, tail = null;
@@ -147,7 +148,9 @@ export function createTraffic(graph, options = {}) {
   }
 
   const pose = { x: 0, z: 0, ux: 0, uz: 1 };
+  let crowd = [];                    // the people about, as last given
   function drive(car, dt, player, people) {
+    crowd = people;
     const path = car.path, onMove = !!path.turn;
     let gap = Infinity, lead = 0;
     // what is in the way, and (for a car) what is holding that one up in turn
