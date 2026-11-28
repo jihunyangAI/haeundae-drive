@@ -42,7 +42,10 @@ export function createPeople(walks, options = {}) {
   // May someone step onto this crossing now? cars: the traffic; player: the player's car or null.
   function mayCross(p, edge, cars, player) {
     const arm = edge.arm, j = arm.junction, mx = (edge.a.x + edge.b.x) / 2, mz = (edge.a.z + edge.b.z) / 2;
-    if (j.control === 'signal' && signalOf(j).arms[arm.id].walk !== 'walk') return false;
+    if (j.control === 'signal') {
+      const state = signalOf(j);
+      if (state.arms[arm.id].walk !== 'walk') { arm.wanted = state.now; return false; }       // (and the lights are told somebody is waiting to cross)
+    }
     // a car is on its way across. (With the walk signal showing, one that has only been given leave to turn and
     // is not yet in the junction does not keep people on the kerb: it is the one that gives way, and a stream
     // of turning cars would otherwise hold them there for the whole of their green.)

@@ -533,18 +533,84 @@ export function walkersInWay(move, people, reach = 4.5) {
   return false;
 }
 
-// What a signalised junction shows at `time` (seconds). Returns { step, remain, arms }, where arms[arm.id]
+// What a signalised junction shows at `time` (seconds). Returns { step, remain, arms, now }, where arms[arm.id]
 // is { through, left: 'G' | 'Y' | 'R', walk: 'walk' | 'flash' | 'stop' } - the lamp for going straight
 // or right, the lamp for turning left, and the signal for people crossing that arm.
-export function signalState(junction, time) {
-  const sig = junction.signal, t = ((time + sig.offset) % sig.cycle + sig.cycle) % sig.cycle;
-  const step = sig.steps.findLast(s => s.at <= t), remain = step.dur - (t - step.at), stage = step.stage;
-  const lamp = on => (!on || step.kind === 'allRed' ? 'R' : step.kind === 'green' ? 'G' : 'Y');
+const shown = (junction, step, remain, now) => {
+  const stage = step.stage, lamp = on => (!on || step.kind === 'allRed' ? 'R' : step.kind === 'green' ? 'G' : 'Y');
   const arms = junction.arms.map(arm => ({
     through: lamp(stage.through.includes(arm)), left: lamp(stage.left.includes(arm)),
     walk: step.kind !== 'green' || !stage.walk.includes(arm) ? 'stop' : remain > T.flash ? 'walk' : 'flash',
   }));
-  return { step, remain, arms };
+  return { step, remain, arms, now };
+};
+export function signalState(junction, time) {
+  const sig = junction.signal;
+  if (sig.live) return responsive(junction, time);
+  const t = ((time + sig.offset) % sig.cycle + sig.cycle) % sig.cycle;
+  const step = sig.steps.findLast(s => s.at <= t);
+  return shown(junction, step, step.dur - (t - step.at), time);
+}
+
+// Lights that answer to what is waiting. Where every approach has to be given its own green (an odd-shaped
+// junction of four, five, six streets) a fixed round keeps each waiting out all the others, whether
+// anything is on them or not: a minute and more at red before an empty crossing. Such junctions run their
+// stages in the same order, with the same amber and all-red between, but
+//  - a stage nobody is waiting for is passed over,
+//  - a green ends early, once its own approaches are empty, if somebody else is waiting, and
+//  - with nobody else waiting the green simply stays.
+// Waiting: a car within 70 m of the line on a lane of the approach (the traffic keeps `lane.cars`), a call
+// from the player's car (`arm.called`), someone on foot at a crossing (`arm.wanted`); the last two are the
+// `now` of this state at the moment of asking, and lapse after a second and a half.
+// The state is kept on the junction and moved on from call to call, so there must be one clock asking.
+export function respond(graph) {
+  for (const j of graph.junctions) if (j.control === 'signal' && j.signal.stages[0].split && !j.signal.live) j.signal.live = { k: -1, since: 0, end: 0, t: 0, out: null };
+}
+const SHORTEST = 6;            // seconds of green before it may be cut short
+function responsive(j, time) {
+  const sig = j.signal, run = sig.live;
+  if (run.out && run.t === time) return run.out;
+  if (run.k < 0 || time < run.t || time - run.t > 5) {
+    // (taken up where the fixed round would stand: at the start, and after a jump in time)
+    const t = ((time + sig.offset) % sig.cycle + sig.cycle) % sig.cycle, k = sig.steps.findLastIndex(s => s.at <= t);
+    if (run.k < 0) { run.k = k; run.since = time - (t - sig.steps[k].at); } else {
+      // (after a jump: red all round first, never straight from one street's green to another's)
+      run.k = sig.steps.findIndex(s => s.stage === sig.steps[k].stage && s.kind === 'allRed');
+      run.since = time;
+    }
+    run.end = 0;
+  }
+  run.t = time;
+  const cars = arm => arm.called > time - 1.5 || arm.entries.some(l => l.cars && l.cars.some(c => l.len - c.s < 70));
+  const driven = stage => stage.through.some(cars) || stage.left.some(cars);
+  // (someone on foot is waiting for a stage if it lets them across and the stage now running does not)
+  const wanted = (stage, running) => driven(stage) || j.arms.some(a => a.wanted > time - 1.5 && stage.walk.includes(a) && !(running && running.walk.includes(a)));
+  for (let turns = 0; turns < 8; turns++) {
+    const step = sig.steps[run.k], gone = time - run.since;
+    if (step.kind === 'green') {
+      if (!run.end && gone >= SHORTEST && (gone >= step.dur || !driven(step.stage)) && sig.stages.some(s => s !== step.stage && wanted(s, step.stage))) {
+        // (people crossing are given their warning first)
+        run.end = time + (step.stage.walk.length ? T.flash : 0);
+      }
+      if (!run.end || time < run.end) break;
+      run.since = run.end;
+      run.end = 0;
+      run.k++;
+      continue;
+    }
+    if (gone < step.dur) break;
+    run.since += step.dur;
+    if (step.kind === 'allRed') {
+      // the next stage in the round that somebody is waiting for (failing any, simply the next)
+      const n = sig.stages.length, at = sig.stages.indexOf(step.stage);
+      let pick = sig.stages[(at + 1) % n];
+      for (let i = 1; i <= n; i++) { const s = sig.stages[(at + i) % n]; if (wanted(s, null)) { pick = s; break; } }
+      run.k = sig.steps.findIndex(s => s.stage === pick && s.kind === 'green');
+    } else run.k++;
+  }
+  const step = sig.steps[run.k], gone = time - run.since;
+  const remain = step.kind !== 'green' ? Math.max(0, step.dur - gone) : run.end ? run.end - time : Math.max(step.dur - gone, T.flash + 1);
+  return (run.out = shown(j, step, remain, time));
 }
 
 // Is this lamp of a signal head lit? role: 'red' | 'amber' | 'arrow' | 'green'; s: the arm's entry in

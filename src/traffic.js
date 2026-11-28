@@ -1,7 +1,7 @@
 // Other cars: they follow the lanes of src/map/lanes.js, keep their distance, obey signals and the
 // priority rules at junctions, and give way to the player's car. No rendering in here (see
 // trafficview.js), so tools/check-traffic.mjs can run it under Node.
-import { signalState, walkersInWay } from './map/lanes.js';
+import { signalState, walkersInWay, respond } from './map/lanes.js';
 import { limitOf } from './map/network.js';
 
 // What drives around. len, wid in metres; weight: how common; major: only on through streets.
@@ -53,6 +53,7 @@ function turnSpeed(move) {
 export function createTraffic(graph, options = {}) {
   const rand = options.rand || Math.random;
   let time = 0;
+  respond(graph);                  // (the lights at odd-shaped junctions answer to what is waiting)
   const signalOf = options.signalOf || (j => signalState(j, time));
   for (const lane of graph.lanes) { measure(lane); lane.cars = []; lane.limit = limitOf(lane.road) / 3.6; }
   for (const move of graph.moves) { measure(move); move.cars = []; move.held = 0; move.speed = turnSpeed(move); }
@@ -245,7 +246,9 @@ export function createTraffic(graph, options = {}) {
           if (c.path === on) continue;
           // (two different roads drawn leaving a junction almost on top of each other - a ramp beside the street
           // it rises from: a car coming the other way on the other road is passing, not in the way)
-          if (!on.turn && !c.path.turn && on.road !== c.path.road && c.ux * car.ux + c.uz * car.uz < -0.6) continue;
+          // (and the same on one street: the two lanes of a narrow street run a car's width apart, and at a bend
+          // the line ahead of each cuts the corner into the other's - two cars meeting there stood for each other for good)
+          if (!on.turn && !c.path.turn && c.ux * car.ux + c.uz * car.uz < -0.6) continue;
           // a long vehicle swings wide of its line in a bend, so it keeps further from what stands beside it
           // turning, a car's tail cuts inside its line and a long vehicle's more so: it keeps further from what stands beside it
           const turning = onMove && path.turn !== 'S';

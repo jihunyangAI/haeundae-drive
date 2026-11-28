@@ -81,6 +81,8 @@ function updateTraffic(dt) {
   });
   if (people.people.length >= crowd * 0.8) peopleFilled = true;
   peopleView.sync(people.people, dt, camera);
+  // (the lights hear of the player's car whether or not there is any traffic)
+  world.callSignal(autodrive.laneAt(car.x, car.z, car.heading, world.levelAt(car.x, car.z, car.y), 4), car.x, car.z);
   if (!want && !traffic.cars.length) { trafficView.sync([], { lights: false, time: 0 }); return; }
   // the streets start out populated: the first cars may appear closer than later ones
   traffic.step(Math.min(dt, 0.1), { focus: car, want, player, hidden: outOfSight, near: trafficFilled ? 90 : 35, people: people.people });

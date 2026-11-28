@@ -6,7 +6,7 @@ import { createFacadeKit, buildFacades } from './map/facades.js';
 import { buildStructures, solidsOf } from './map/decks.js';
 import { buildBackdrop } from './map/backdrop.js';
 import { analyseStreets, limitOf, levelOf } from './map/network.js';
-import { buildLaneGraph, signalState, lampLit } from './map/lanes.js';
+import { buildLaneGraph, signalState, lampLit, respond } from './map/lanes.js';
 import { LAMP_COLOURS } from './map/street.js';
 import { createTrafficKit } from './trafficview.js';
 import { buildWalks } from './map/walks.js';
@@ -161,6 +161,7 @@ export async function createWorld(dir) {
   // ---------- zones ----------
   const net = analyseStreets(map);
   const lanes = buildLaneGraph(map, net);       // lanes, junction movements and signal programmes
+  respond(lanes);
   const stops = buildStops(lanes, (x, z) => map.isLand(x, z) && !nearRoad(x, z, 0.4, 'drive'));
   // pavements, crossings and footpaths for people on foot (the street builder reads the crossings too)
   const walks = buildWalks(lanes, map, { blocked: (x, z, road) => nearRoad(x, z, 0.3, 'drive', road), isLand: map.isLand });
@@ -487,7 +488,9 @@ export async function createWorld(dir) {
   const surface = (x, z, y) => map.surfaceAt(x, z, y === undefined ? Infinity : y - LAYER.major) + LAYER.major;
   return Object.assign(api, {
     map, group, ground, top: map.top, heightFor: map.heightFor, levelAt: (x, z, y) => map.levelAt(x, z, y - LAYER.major), surface, query, roadAt, spawnOn, posts, update: updateSignals, lanes, stops, trafficKit, atlas,
-    walks, signalAt: junction => signalState(junction, signalTime), setConditions, lightLamps, setLampLights,
+    walks, signalAt: junction => signalState(junction, signalTime),
+    // the player's car, coming up to the lights on this lane: they are told it is there
+    callSignal: (lane, x, z) => { const arm = lane?.to, end = lane?.pts.at(-1); if (arm?.junction?.signal?.live && Math.hypot(end[0] - x, end[1] - z) < 90) arm.called = signalTime; }, setConditions, lightLamps, setLampLights,
     stream, prepare, loadAll: () => prepare(0, 0, Infinity),
     get pending() { return pending; },
     // left out of the picture mirrored in a wet road: the road itself and the light painted on it
