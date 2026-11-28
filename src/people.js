@@ -57,7 +57,7 @@ export function createPeople(walks, options = {}) {
       if (m.cars?.length) return false;
       if (!(m.held > 0)) continue;
       if (walk && m.arm !== arm && m.turn !== 'S' && m.from.cars.every(c => c.holds !== m || c.v < 1)) continue;       // (one already rolling up to its turn is let go first)
-      if (yielded && !m.from.cars.some(c => c.holds === m)) continue;
+      if (yielded && !cars.some(c => c.held && c.held.includes(m))) continue;
       return false;
     }
     if (player && Math.hypot(player.x - mx, player.z - mz) < 18 && Math.hypot(player.vx, player.vz) > 2) return false;
@@ -146,7 +146,7 @@ export function createPeople(walks, options = {}) {
           p.blocked = 0;
           p.s = Math.min(edge.len, p.s + p.pace * (edge.kind === 'cross' ? 1.2 : 1) * dt);
           p.moving = true;
-        } else if (car === 2 && (p.blocked = (p.blocked || 0) + dt) > 4 && edge.kind !== 'cross') {
+        } else if (car === 2 && (p.blocked = (p.blocked || 0) + dt) > (edge.kind === 'cross' ? 6 : 4)) {             // (on a crossing too, a little later: stood there, they hold up every car at the junction)
           // the player's car has stood in the way long enough: back the way they came, so the two do not wait for each other for ever
           p.dir = -p.dir;
           p.s = edge.len - p.s;

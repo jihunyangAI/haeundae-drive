@@ -627,7 +627,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     if (ev.end < Infinity) {
       stopAt(Math.max(0, ev.end - front - 1), '길 끝');
       // at the end of the road (the edge of the map), stopped: nothing more for it to do
-      if (ev.end - front < 3 && v < 0.2) {
+      if (ev.end - front < 4.5 && v < 0.2) {             // (it pulls up a metre short of the end, and a car's nose is longer than three)
         // a dead end: the car turns round where it stands, to and fro, and goes back the way it came
         const back = !st.path.turn && (st.path.link.lanes.find(l => l.dir !== st.path.dir) || st.path.out.find(m => m.turn === 'U')?.to);
         if (back) { release(); st.turn = { to: back, phase: 0, t: 0, wait: 0, n: 0 }; say('막다른 길 · 돌려 나갑니다'); return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn }; }
@@ -706,7 +706,18 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       if (oncoming && dx * hs + dz * hc > -4 && dx * hs + dz * hc < 45 && Math.abs(dx * hc - dz * hs) < 3.6) squeeze = true;
       // (round a bend it is not straight ahead: it is looked for along the way the car will take, too)
       if (onNarrow && (oncoming || c.ux * hs + c.uz * hc < 0.2)) { const near = along(c.x, c.z, 3.4); if (near < 50) { squeeze = true; meet = Math.min(meet, near); } }
-      let d = along(c.x, c.z, spec.W / 2 + reachL + (oncoming ? -0.35 : 0.25));
+      // (its body as it lies - a line down its middle, half its width round that - against the way ahead: a car
+      // standing at its own stop line beside a turning is beside the way, not on it, however long it is)
+      let d = Infinity;
+      {
+        const span = Math.max(0, c.len / 2 - c.kind.wid / 2), ax = c.x - c.ux * span, az = c.z - c.uz * span, bx = 2 * span * c.ux, bz = 2 * span * c.uz, l2 = bx * bx + bz * bz || 1;
+        const reach = spec.W / 2 + c.kind.wid / 2 + (oncoming ? -0.35 : 0.25);
+        for (const p of ahead) {
+          if (p[2] >= d) continue;
+          const t = Math.min(1, Math.max(0, ((p[0] - ax) * bx + (p[1] - az) * bz) / l2));
+          if (Math.hypot(p[0] - ax - bx * t, p[1] - az - bz * t) < reach) d = p[2];
+        }
+      }
       // and whatever is right in front of the bonnet counts, on the line or not
       const fwd = dx * hs + dz * hc, left = dx * hc - dz * hs;
       // (one coming the other way is only stopped for when it is nearly touching: the car has to keep
