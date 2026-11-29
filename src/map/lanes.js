@@ -172,6 +172,11 @@ export function buildLaneGraph(map, net) {
   const armCount = new Map();
   for (const l of links) if (!l.internal) for (const n of [l.a, l.b]) armCount.set(find(n), (armCount.get(find(n)) || 0) + 1);
   const knots = new Set([...armCount].filter(([, n]) => n > MAX_ARMS).map(([root]) => root));
+  // (a stretch long enough to drive on, but with both its ends at points of one group that makes a single
+  // junction, lies inside that junction all the same: as a lane of its own it would be a place to pull up in the
+  // middle of the crossing, at lights that have just let the car in, and one that leads round into itself)
+  // (only a short one: a street that goes round and comes back to the same junction is a street)
+  for (const l of links) if (!l.internal && l.s1 - l.s0 < 15 && find(l.a) === find(l.b) && !knots.has(find(l.a))) l.internal = true;
   for (const l of links) {
     if (!l.internal || !knots.has(find(l.a)) || l.sb - l.sa < 4) continue;
     const inset = Math.min(3, (l.sb - l.sa) * 0.3);
@@ -358,11 +363,20 @@ export function buildLaneGraph(map, net) {
       }
       // Share the lanes out among the exits in order, straight on counting double: the left lane turns
       // left, the right lane turns right, and lanes in between (and beside them, if few) go straight.
-      const weights = exits.map(e => (e.turn === 'S' ? 2 : 1)), total = weights.reduce((a, b) => a + b, 0);
+      // (a turning into a side street - an alley off a main road - takes no lane to itself: it is made from the
+      // lane on that side, which goes straight on as well. Otherwise two alleys on the left would leave the inside
+      // lane of the main road for turning only, and every bus in it bound for an alley. Not where there will be
+      // lights: there a lane to wait in for the arrow is what there should be.)
+      // (at a junction spread over several points a slip road may count as a street for that: see the lights below)
+      const lit = j.arms.filter(a => SIGNALISED.test(j.nodes.length > 1 ? a.road.k.replace('_link', '') : a.road.k)).length >= 3;
+      // (an alley leaving almost straight ahead, beside the main road as it carries on, is such a turning too)
+      const small = e => e.arm.rank <= 2 && e.arm.rank < arm.rank, on = exits.findIndex(e => e.turn === 'S' && !small(e));
+      const side = e => !lit && n > 1 && on >= 0 && small(e);
+      const weights = exits.map(e => (side(e) ? 0 : e.turn === 'S' ? 2 : 1)), total = weights.reduce((a, b) => a + b, 0);
       let w0 = 0;
       exits.forEach((e, k) => {
         const lo = w0 / total, hi = (w0 += weights[k]) / total;
-        const users = arm.entries.filter((_, i) => i / n < hi - 1e-6 && (i + 1) / n > lo + 1e-6), m = e.arm.exits.length;
+        const users = side(e) ? [arm.entries[k < on ? 0 : n - 1]] : arm.entries.filter((_, i) => i / n < hi - 1e-6 && (i + 1) / n > lo + 1e-6), m = e.arm.exits.length;
         users.forEach((from, rank) => {
           let target;
           if (e.turn === 'L') target = Math.min(rank, m - 1);

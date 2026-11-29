@@ -76,10 +76,13 @@ export function createTraffic(graph, options = {}) {
     if (!lane.round && lane.into.some(i => i.from.round)) { const away = list.filter(m => !m.to.out.some(o => o.to.round)); if (away.length) list = away; }
     if (!list.length) return null;
     // a bus keeps straight on where it can: its route follows the main road, and it is too long for the tight corners
-    const straight = car.kind.major && list.some(m => m.turn === 'S'), liking = m => (straight && m.turn !== 'S' ? 0 : PICK[m.turn]);
+    // (and a long vehicle does not turn into a street of one lane for both ways, if there is any other way to go:
+    // it cannot get past whoever waits there to come out, and they cannot come out past it)
+    const lorry = car.len > 7 && list.some(m => m.to.road.ln !== 1 || m.to.road.ow || m.to.road === lane.road), tight = m => lorry && m.to.road.ln === 1 && !m.to.road.ow && m.to.road !== lane.road;
+    const straight = car.kind.major && list.some(m => m.turn === 'S' && !tight(m)), liking = m => (tight(m) || straight && m.turn !== 'S' ? 0 : PICK[m.turn]);
     let roll = rand() * list.reduce((s, m) => s + liking(m), 0);
     for (const m of list) { if (!liking(m)) continue; roll -= liking(m); if (roll <= 0) return m; }
-    return list.at(-1);
+    return list.findLast(m => liking(m)) || list.at(-1);
   };
 
   // The way on from a lane: the next movement and, where that leads into the short lanes of a knot of
@@ -256,7 +259,9 @@ export function createTraffic(graph, options = {}) {
         // (in a street of one lane for both ways the two lines are only a car's width and a hand apart: a car
         // coming the other way on its own side is beside this one, not in front of it, and each would
         // otherwise stand for the other for good)
-        const passing = mind && !on.turn && on.road.ln === 1 && !on.road.ow && (mind.fx || 0) * car.ux + (mind.fz || 0) * car.uz < -0.5 && Math.abs((mind.ux || 0) * car.ux + (mind.uz || 0) * car.uz) > 0.85;       // (and standing straight along the street, not across it)
+        // (which way the car will be going is taken from the path at that point, not from how it stands now: turning
+        // into such a street, past the player's car waiting at its line to come out, it is still half round the corner)
+        const passing = mind && !on.turn && on.road.ln === 1 && !on.road.ow && (mind.fx || 0) * pose.ux + (mind.fz || 0) * pose.uz < -0.5 && Math.abs((mind.ux || 0) * pose.ux + (mind.uz || 0) * pose.uz) > 0.85;       // (and standing straight along the street, not across it)
         // (likewise the player's car standing the other way round beside the path - waiting on the carriageway
         // opposite, where the two are drawn close: there is room to go by, if only just)
         const facing = mind && !passing && Math.hypot(mind.vx, mind.vz) < 0.5 && (mind.fx || 0) * car.ux + (mind.fz || 0) * car.uz < -0.85 && Math.abs((mind.ux || 0) * car.ux + (mind.uz || 0) * car.uz) > 0.9;
