@@ -537,7 +537,10 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     if (!st.path.turn && st.plan.length && st.plan[0].via === 'change' && st.path.len - st.s > 30) {
       const target = st.plan[0].lane, here = project(target, car.x, car.z), side = target.index > st.path.index ? -1 : 1;     // lanes count from the centre line outward: a higher number is further right
       changing = side;
-      const clear = !traffic.cars.some(c => c.path === target && c.s > here.s - 14 - c.v * 1.2 && c.s < here.s + 12 + v * 0.8);
+      // (those in it, and those about to be: a car crossing the junction into that lane, or at the line with leave to,
+      // is not on the lane yet - and just past a junction is where it comes up alongside)
+      const along = c => (c.path === target ? c.s : c.path.turn && c.path.to === target ? c.s - c.path.len : c.holds && c.holds.to === target ? c.s - c.path.len - c.holds.len : null);
+      const clear = !traffic.cars.some(c => { const at = along(c); return at !== null && at > here.s - 14 - c.v * 1.2 && at < here.s + 12 + v * 0.8; });
       // (one lane at a time: the next is not begun until the car is settled in this one, or it would cut straight across two)
       if (clear && st.off - Math.abs(st.nudge + st.aside) < 1.2) { st.path = target; st.s = here.s; st.plan.shift(); }
     }

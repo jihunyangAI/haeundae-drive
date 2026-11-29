@@ -97,7 +97,7 @@ export function buildLaneGraph(map, net) {
   const links = [];
   // Where the expressway goes from three lanes to two (or the other way) at the join of two stretches,
   // the lanes need room to close in: both stretches stop short of the join, and the lines across it are long.
-  const endsAt = new Map(), TAPER = 16;
+  const endsAt = new Map(), TAPER = 16, STEP = 8;
   for (const st of net.streets) {
     const p = st.road.p;
     for (const key of [`${p[0]},${p[1]}`, `${p.at(-2)},${p.at(-1)}`]) { if (!endsAt.has(key)) endsAt.set(key, []); endsAt.get(key).push(st); }
@@ -141,6 +141,16 @@ export function buildLaneGraph(map, net) {
         a.link.pads[a.end] = Math.max(a.link.pads[a.end], b.link.road.w / 2 + 1);
         b.link.pads[b.end] = Math.max(b.link.pads[b.end], a.link.road.w / 2 + 1);
       }
+      // (and where a street goes on with more lanes or fewer, the lanes need a little way to close in or open out,
+      // as on the expressway: drawn end to end, the lane that ends stepped sideways into its neighbour within two
+      // metres, through whoever was alongside)
+      if (a.link.road.ln !== b.link.road.ln && !a.link.road.dk && !b.link.road.dk) {
+        for (const e of [a, b]) {
+          // (never so much that the stretch is left too short to be a lane at all)
+          const l = e.link, room = l.sb - l.sa - l.pads[1 - e.end] - MIN_STRETCH - 2, step = Math.min(STEP, (l.sb - l.sa) * 0.3, room);
+          if (step > l.pads[e.end]) { l.pads[e.end] = step; (l.stepped ||= [])[e.end] = true; }
+        }
+      }
       continue;
     }
     node.ends.forEach((e, i) => {
@@ -169,7 +179,7 @@ export function buildLaneGraph(map, net) {
     for (const l of links) {
       for (const [end, n] of [l.a, l.b].entries()) {
         const root = find(n);
-        if (l.pads[end] === 0 && arms.get(root) >= 3) { l.pads[end] = pad.get(root) || 5; l.clear[end] = 3.5; }
+        if ((l.pads[end] === 0 || l.stepped?.[end]) && arms.get(root) >= 3) { l.pads[end] = Math.max(l.pads[end], pad.get(root) || 5); l.clear[end] = 3.5; }       // (stepped: given only the little way for lanes to close in, above)
       }
       trim(l);
     }
