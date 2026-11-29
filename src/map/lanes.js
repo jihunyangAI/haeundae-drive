@@ -36,13 +36,22 @@ export function laneOffset(road, dir, index) {
 
 function offsetLine(p, o) {            // p: flat [x, z, ...]; returns [[x, z], ...] moved o metres to the right
   const n = p.length / 2, out = [];
+  // the way each stretch runs (one of no length takes its neighbour's)
+  const dir = [];
+  for (let i = 0; i < n - 1; i++) { const dx = p[i * 2 + 2] - p[i * 2], dz = p[i * 2 + 3] - p[i * 2 + 1], l = Math.hypot(dx, dz); dir.push(l > 1e-6 ? [dx / l, dz / l] : null); }
+  for (let i = 1; i < dir.length; i++) dir[i] ||= dir[i - 1];
+  for (let i = dir.length - 2; i >= 0; i--) dir[i] ||= dir[i + 1];
   for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
-    const dx = p[b * 2] - p[a * 2], dz = p[b * 2 + 1] - p[a * 2 + 1], len = Math.hypot(dx, dz) || 1;
-    // at a bend the corner is pushed out further, so the line stays o metres from both stretches that meet there
-    const ix = p[i * 2] - p[a * 2], iz = p[i * 2 + 1] - p[a * 2 + 1], il = Math.hypot(ix, iz);
-    const mitre = il > 1e-6 ? Math.min(2, 1 / Math.max(0.5, Math.abs((ix * dx + iz * dz) / (il * len)))) : 1;
-    out.push([p[i * 2] - dz / len * o * mitre, p[i * 2 + 1] + dx / len * o * mitre]);
+    const u = dir[Math.max(0, i - 1)] || [0, 1], v = dir[Math.min(dir.length - 1, i)] || u;
+    // At a bend the line goes through the point that lies o metres from both stretches meeting there: out along
+    // the line that halves the angle between them, and the further the sharper the bend. (Halving the angle, not
+    // the line from the point before to the point after: with one stretch long and the other short that leans to
+    // the long one, and at a square corner the two lanes of a narrow street were drawn into each other.)
+    let tx = u[0] + v[0], tz = u[1] + v[1];
+    const tl = Math.hypot(tx, tz);
+    if (tl < 0.2) { tx = v[0]; tz = v[1]; } else { tx /= tl; tz /= tl; }       // (doubling straight back: no such point)
+    const mitre = tl < 0.2 ? 1 : Math.min(2, 1 / Math.max(0.5, tx * u[0] + tz * u[1]));
+    out.push([p[i * 2] - tz * o * mitre, p[i * 2 + 1] + tx * o * mitre]);
   }
   return out;
 }
