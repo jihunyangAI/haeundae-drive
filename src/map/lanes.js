@@ -390,6 +390,8 @@ export function buildLaneGraph(map, net) {
       if (way && way.length > 2) { if (pts.some(p => off(p, way) > 3) && pts.some(p => offRoad(p[0], p[1]) > 1.5)) { pts = way; routed = true; } else spare = way; }
     }
     const move = { id: moves.length, junction: j, arm, from, to, turn, pts, len: lengthOf(pts), conflicts: [], wide: [], opposed: false, yields: false, priority: 3 };
+    // (a loop drawn beyond the edge of the map for turning round on is the player's: the traffic leaves the map there as before)
+    if (to.road.loop && !from.road.loop) move.edge = true;
     if (spare) spares.set(move, spare);
     if (routed) routedMoves.add(move);
     moves.push(move);

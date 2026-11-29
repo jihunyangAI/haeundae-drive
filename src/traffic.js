@@ -66,6 +66,8 @@ export function createTraffic(graph, options = {}) {
     let list = lane.out;
     // (at the edge of the map the street goes on: the cars drive off the end of it and do not turn round)
     if (list.length && list.every(m => m.edge)) return null;
+    // (nor on to a loop for turning round beyond the edge, where there is another way to go)
+    if (list.some(m => m.edge)) list = list.filter(m => !m.edge);
     if (been) {
       const fresh = list.filter(m => !been.includes(m.to));
       if (!fresh.length) return null;
@@ -401,7 +403,7 @@ export function createTraffic(graph, options = {}) {
     const s = 6 + rand() * (lane.len - 12);
     poseAt(lane, s, pose);
     const d = Math.hypot(pose.x - focus.x, pose.z - focus.z);
-    if (d < near || d > SPAWN_FAR || !lane.out.length || (d < 270 && !hidden(pose.x, pose.z))) return false;
+    if (d < near || d > SPAWN_FAR || !lane.out.length || lane.road.loop || (d < 270 && !hidden(pose.x, pose.z))) return false;
     // clear of every other car, whatever lane it is on: a car arriving at speed needs room to stop
     if (cars.some(c => Math.hypot(c.x - pose.x, c.z - pose.z) < 24)) return false;
     const major = lane.to.rank >= 3, kinds = KINDS.filter(k => !k.major || major && lane.len > 30);

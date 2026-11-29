@@ -249,6 +249,49 @@ export async function createWorld(dir) {
 
   for (const s of solidsOf(map)) addSolid(s.p, s.lo, s.hi);
 
+  // ---------- the edge of the map ----------
+  // Where the edge of the map cuts a road (`cut` on the road: 1 its first point, 2 its last) the road simply ends.
+  // A red and white barrier across it says that this is as far as it goes, and stops a car: left bare, it
+  // looked like a road broken off. (Main one-way roads are joined to their fellow by a loop in the map itself.)
+  {
+    const marks = [];
+    for (const road of map.roads) {
+      if (road.c !== 'drive' || !road.cut || road.tn || (road.br && !road.dk)) continue;
+      const p = road.p, n = p.length;
+      for (const [bit, ex, ez, ix, iz] of [[1, p[0], p[1], p[2], p[3]], [2, p[n - 2], p[n - 1], p[n - 4], p[n - 3]]]) {
+        if (!(road.cut & bit)) continue;
+        const l = Math.hypot(ex - ix, ez - iz) || 1, ux = (ex - ix) / l, uz = (ez - iz) / l;
+        const off = road.ow ? 2.5 : 6.5;       // (on a two-way road there is room left to turn round in front of it)
+        marks.push({ x: ex + ux * off, z: ez + uz * off, ux, uz, half: road.w / 2 + 0.6, y: map.surfaceAt(ex - ux, ez - uz, Infinity) });
+      }
+    }
+    const count = marks.reduce((sum, m) => sum + Math.ceil(m.half * 2 / 0.9), 0);
+    if (count) {
+      const board = new THREE.BoxGeometry(0.9, 0.28, 0.1), leg = new THREE.BoxGeometry(0.12, 1.15, 0.12);
+      const red = new THREE.InstancedMesh(board, new THREE.MeshStandardMaterial({ color: 0xd63a2f, roughness: 0.8 }), count * 2);
+      const white = new THREE.InstancedMesh(board, new THREE.MeshStandardMaterial({ color: 0xf2f0ea, roughness: 0.8 }), count * 2);
+      const legs = new THREE.InstancedMesh(leg, new THREE.MeshStandardMaterial({ color: 0x8b8f94, roughness: 0.7 }), marks.length * 4);
+      const at = new THREE.Object3D();
+      let r = 0, w = 0, g = 0;
+      const put = (mesh, i, x, y, z, turn) => { at.position.set(x, y, z); at.rotation.set(0, turn, 0); at.updateMatrix(); mesh.setMatrixAt(i, at.matrix); };
+      for (const m of marks) {
+        // (across the road: the boards run along the direction square to it)
+        const ax = -m.uz, az = m.ux, turn = Math.atan2(-az, ax), k = Math.ceil(m.half * 2 / 0.9), step = m.half * 2 / k;
+        for (let i = 0; i < k; i++) {
+          const d = -m.half + step * (i + 0.5), x = m.x + ax * d, z = m.z + az * d;
+          for (const [row, h] of [[0, 0.95], [1, 0.5]]) {
+            if ((i + row) % 2) put(white, w++, x, m.y + h, z, turn); else put(red, r++, x, m.y + h, z, turn);
+          }
+        }
+        for (const d of [-m.half, -m.half / 3, m.half / 3, m.half]) put(legs, g++, m.x + ax * d - m.ux * 0.12, m.y + 0.57, m.z + az * d - m.uz * 0.12, turn);
+        const c = [[-m.half, -0.3], [m.half, -0.3], [m.half, 0.3], [-m.half, 0.3]].flatMap(([d, e]) => [m.x + ax * d + m.ux * e, m.z + az * d + m.uz * e]);
+        addSolid(c, m.y - 1, m.y + 2.5);
+      }
+      red.count = r; white.count = w; legs.count = g;
+      for (const mesh of [red, white, legs]) { mesh.instanceMatrix.needsUpdate = true; mesh.frustumCulled = false; mesh.castShadow = true; group.add(mesh); }
+    }
+  }
+
   // Calls hit(nx, nz, depth) for everything a circle overlaps; (nx, nz) points the way out.
   // py: the height of the thing asking; without it everything counts.
   function query(px, pz, r, hit, py) {
