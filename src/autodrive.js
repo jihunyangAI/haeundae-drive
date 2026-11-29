@@ -225,26 +225,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     }
     return through.has(lane);
   };
-  // The lanes that make up a small roundabout: short one-way stretches that lead round into one another.
-  let rings = null;
-  const onRing = lane => {
-    if (!rings) {
-      const short = l => !!l.road.ow && l.len < 14;
-      rings = new Set();
-      for (const start of graph.lanes) {
-        if (!short(start) || rings.has(start)) continue;
-        // (round by the short stretches only: back at the start within a dozen of them, it is a ring)
-        const trail = [start];
-        for (let l = start, n = 0; n < 12; n++) {
-          const m = l.out.find(o => short(o.to) && (o.to === start || !trail.includes(o.to)));
-          if (!m) break;
-          if (m.to === start) { for (const t of trail) rings.add(t); break; }
-          trail.push(l = m.to);
-        }
-      }
-    }
-    return rings.has(lane);
-  };
+  // (the lanes that make up a small roundabout: marked in the lane graph)
+  const onRing = lane => !!lane.ring;
   const nextMove = lane => {
     const step = st.plan.find(p => p.via !== 'change' && p.via.from === lane);
     if (step) return step.via;

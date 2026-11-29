@@ -61,8 +61,19 @@ export function createTraffic(graph, options = {}) {
   let nextId = 1, nearby = [], nearbyAt = -9, nearbyFor = [0, 0];
   const totalWeight = list => list.reduce((s, k) => s + k.weight, 0);
 
-  const chooseNext = (car, lane) => {
-    const list = lane.out;
+  // (`been`: lanes already on the way planned - a way round a ring of short lanes is not taken a second time)
+  const chooseNext = (car, lane, been) => {
+    let list = lane.out;
+    if (been) {
+      const fresh = list.filter(m => !been.includes(m.to));
+      if (!fresh.length) return null;
+      list = fresh;
+      // (and half way round a roundabout is far enough: off by the next way out)
+      if (lane.round && been.filter(l => l.round).length >= 4) { const off = list.filter(m => !m.to.round); if (off.length) list = off; }
+    }
+    // (just off a roundabout, not straight back on to it: turning round in the stub beside it, a car waits for
+    // the stub that those coming off are waiting to leave)
+    if (!lane.round && lane.into.some(i => i.from.round)) { const away = list.filter(m => !m.to.out.some(o => o.to.round)); if (away.length) list = away; }
     if (!list.length) return null;
     // a bus keeps straight on where it can: its route follows the main road, and it is too long for the tight corners
     const straight = car.kind.major && list.some(m => m.turn === 'S'), liking = m => (straight && m.turn !== 'S' ? 0 : PICK[m.turn]);
@@ -75,12 +86,23 @@ export function createTraffic(graph, options = {}) {
   // junctions, the movements after it until a proper lane is reached. A car crosses such a knot in one
   // go or not at all, so the short lanes never fill up and lock.
   // a lane the car cannot wait in: part of a knot, or simply shorter than the car
-  const passing = (car, lane) => lane.link.short || lane.len < car.len + 4;
+  // (nor on the ring of a small roundabout: a car standing there, waiting for a way off that those waiting to
+  // come on are standing in, holds the whole of it)
+  const passing = (car, lane) => lane.link.short || lane.round || lane.len < car.len + 4;
   const plan = (car, lane) => {
     car.next = chooseNext(car, lane);
     car.beyond = [];
-    for (let m = car.next, n = 0; m && passing(car, m.to) && n < 8; n++) {
-      m = chooseNext(car, m.to);
+    // (never round and back into a lane already on the way, its own least of all: it would wait for itself to move)
+    const been = [lane];
+    for (let m = car.next, n = 0; m && passing(car, m.to) && n < 12; n++) {
+      been.push(m.to);
+      let on = chooseNext(car, m.to, been);
+      // (all the way round a ring, with nowhere new to go: off it by the last way out that was passed)
+      for (let i = car.beyond.length - 1; !on && m.to.round && i >= 0; i--) {
+        const off = car.beyond[i].from.out.filter(o => !o.to.round && !been.includes(o.to));
+        if (off.length) { car.beyond.length = i; on = off[Math.floor(rand() * off.length)]; }
+      }
+      m = on;
       if (m && m.junction.control === 'signal') break;      // the lights ahead are obeyed when it gets there, not booked in advance
       if (m) car.beyond.push(m);
     }

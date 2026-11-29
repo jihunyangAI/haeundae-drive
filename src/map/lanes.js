@@ -436,7 +436,10 @@ export function buildLaneGraph(map, net) {
     // (and never up on the decks of the expressway, where roads only part and merge)
     // (a meeting of more streets than usual at one point is still one junction, and with every arm made to
     // stop it only locks up: it gets lights like any other. A tangle of several points stays without.)
-    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk) && j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 3 && j.arms.filter(a => a.entries.length).length >= 2 ? programme(j) : null;
+    // (a crossing spread over several points, with ways across it sixty metres long and more, is no place to
+    // feel a way over by give-way rules: there the slip roads count as the streets they belong to)
+    const wide = j.nodes.length > 1 && j.moves.some(m => m.len > 60);
+    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk) && j.arms.filter(a => SIGNALISED.test(wide ? a.road.k.replace('_link', '') : a.road.k)).length >= 3 && (!wide || j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 2) && j.arms.filter(a => a.entries.length).length >= 2 ? programme(j) : null;
     if (plan && plan.stages.length >= 2) {
       j.control = 'signal';
       j.signal = plan;
@@ -444,15 +447,43 @@ export function buildLaneGraph(map, net) {
     } else {
       j.control = 'priority';
       for (const arm of j.arms) arm.arrow = false;
-      const top = Math.max(...j.arms.map(a => a.rank)), mains = j.arms.filter(a => a.rank === top);
+      // (a slip road does not outrank the street it joins or leaves: where a street carries straight on past
+      // it, the street goes first - else all of the street would pull up at a line for the sake of the ramp)
+      const street = a => !a.road.k.endsWith('_link');
+      const carries = j.arms.some(a => street(a) && a.entries.some(l => l.out.some(m => m.turn === 'S' && street(m.to.from))));
+      const weigh = a => (carries && !street(a) ? 0 : a.rank);
+      const top = Math.max(...j.arms.map(weigh)), mains = j.arms.filter(a => weigh(a) === top);
       const equal = mains.length === j.arms.length || mains.length > 2;       // no street outranks the others
       // Where a one-way street carries straight on (a roundabout ring, a slip road being joined), it goes first.
       const flows = equal ? j.arms.filter(a => a.road.ow && a.entries.some(l => l.out.some(m => m.turn === 'S' && m.to.road.ow))) : [];
-      for (const arm of j.arms) arm.give = flows.length === 1 ? (arm === flows[0] ? 'none' : 'stop') : equal ? 'equal' : arm.rank === top ? 'none' : 'stop';
+      for (const arm of j.arms) arm.give = flows.length === 1 ? (arm === flows[0] ? 'none' : 'stop') : equal ? 'equal' : weigh(arm) === top ? 'none' : 'stop';
       // Up on the expressway roads only part and join: nobody stops or crawls there. A ramp gives way as it
       // merges ('merge': it waits for a gap only if there is none), and the carriageway runs through.
-      if (j.arms.some(a => a.road.dk)) for (const arm of j.arms) arm.give = arm.rank === top && mains.length === 1 ? 'none' : 'merge';
+      if (j.arms.some(a => a.road.dk)) {
+        const high = Math.max(...j.arms.map(a => a.rank)), one = j.arms.filter(a => a.rank === high).length === 1;
+        for (const arm of j.arms) arm.give = arm.rank === high && one ? 'none' : 'merge';
+      }
       for (const m of j.moves) m.priority = m.arm.give === 'stop' ? 1 : m.arm.give === 'equal' || m.arm.give === 'merge' ? 1.5 : m.turn === 'L' ? 2 : 3;
+    }
+  }
+
+  // The lanes that make up a small roundabout (`lane.ring`): short one-way stretches that lead round into one
+  // another.
+  const brief = l => !!l.road.ow && l.len < 14;
+  for (const start of lanes) {
+    if (!brief(start) || start.ring) continue;
+    // (round by the short stretches only: back at the start within a dozen of them, it is a ring)
+    const trail = [start];
+    for (let l = start, n = 0; n < 12; n++) {
+      const m = l.out.find(o => brief(o.to) && (o.to === start || !trail.includes(o.to)));
+      if (!m) break;
+      if (m.to === start) {
+        // (`round`: one that runs free, with no lights on it - there the traffic never waits on the ring itself)
+        const lit = trail.some(t => t.out.some(o => o.junction.control === 'signal'));
+        for (const t of trail) { t.ring = true; t.round = !lit; }
+        break;
+      }
+      trail.push(l = m.to);
     }
   }
 
