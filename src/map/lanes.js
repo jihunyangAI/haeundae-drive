@@ -776,6 +776,7 @@ export function respond(graph) {
     j.signal.live = { k: -1, since: 0, end: 0, t: 0, out: null };
   }
 }
+const CLEARING = 10;           // seconds more of red all round, at most, for the crossing to empty
 const SHORTEST = 6;            // seconds of green before it may be cut short
 const LONGER = 1.3;            // how much longer than its fixed time a main road's green may run
 function responsive(j, time) {
@@ -816,14 +817,18 @@ function responsive(j, time) {
       continue;
     }
     if (gone < step.dur) break;
-    run.since += step.dur;
     if (step.kind === 'allRed') {
       // the next stage in the round that somebody is waiting for (failing any, simply the next)
       const n = sig.stages.length, at = sig.stages.indexOf(step.stage);
       let pick = sig.stages[(at + 1) % n];
       for (let i = 1; i <= n; i++) { const s = sig.stages[(at + i) % n]; if (wanted(s, null)) { pick = s; break; } }
+      // (red all round lasts until the way is clear for it - within reason: at a wide crossing the last cars of a
+      // green are still a long way from the far side when the next would begin, and stood in its way for all of it)
+      const going = m => pick.through.includes(m.arm) || pick.left.includes(m.arm);
+      if (gone < step.dur + CLEARING && j.moves.some(m => going(m) && m.conflicts.some(o => !going(o) && o.cars && o.cars.length > 0))) break;
+      run.since = time;
       run.k = sig.steps.findIndex(s => s.stage === pick && s.kind === 'green');
-    } else run.k++;
+    } else { run.since += step.dur; run.k++; }
   }
   const step = sig.steps[run.k], gone = time - run.since;
   const remain = step.kind !== 'green' ? Math.max(0, step.dur - gone) : run.end ? run.end - time : Math.max(step.dur - gone, T.flash + 1);
