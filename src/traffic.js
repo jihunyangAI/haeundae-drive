@@ -235,8 +235,10 @@ export function createTraffic(graph, options = {}) {
       const back = Math.max(move.squeeze ? 7 : 0, path.setback || 0);
       if (move.arm.give === 'stop' && toLine < 1.5 + back && car.v < 0.3) car.halted = true;
       // leave to cross lapses if the lights have gone red since and there is still room to stop
+      // (or amber: a car slowing for its turn would otherwise crawl up through the whole of the amber and over the
+      // line as it went red - it stops for amber exactly where it would have been refused leave for it)
       if (car.holds && move.junction.control === 'signal' && car.v * car.v / (2 * HARD) < toLine - 0.5
-        && signalOf(move.junction).arms[move.arm.id][move.turn === 'L' ? 'left' : 'through'] === 'R') {
+        && signalOf(move.junction).arms[move.arm.id][move.turn === 'L' ? 'left' : 'through'] !== 'G') {
         for (const m of [...car.held]) release(car, m);
         car.holds = null;
       }

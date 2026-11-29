@@ -440,12 +440,16 @@ export function buildLaneGraph(map, net) {
         // (and where the lane's end lies in the very line of a movement coming the other way - two carriageways
         // drawn into one where they part - as far back as the two run through each other: there the car waiting
         // at the line and the one coming across stand nose to nose, each for the other)
+        // (the movement together with the lane it leads into: a street leaving the junction at a fine angle to this
+        // one - a slip road drawn out of the same point - runs through this lane's waiting place just the same)
         let reach = 0, nearest = Infinity;
+        // (not the other lane of this lane's own street, which is beside it all the way)
+        const line = m.to.link === lane.link ? m.pts : m.pts.concat(m.to.pts.slice(1));
         for (let d = 0, clear = 0; d <= 30 && clear < 2; d += 0.5) {
           const px = end[0] - ux * d, pz = end[1] - uz * d;
           let hit = false;
-          for (let i = 1; i < m.pts.length && !hit; i++) {
-            const a = m.pts[i - 1], b = m.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.min(1, Math.max(0, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2));
+          for (let i = 1; i < line.length && !hit; i++) {
+            const a = line[i - 1], b = line[i], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.min(1, Math.max(0, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2));
             const off = Math.hypot(px - a[0] - dx * t, pz - a[1] - dz * t);
             hit = off < 2.5 && (dx * ux + dz * uz) / Math.sqrt(l2) < -0.9;                // (2.5: room for two cars to pass)
             if (hit) nearest = Math.min(nearest, off);
