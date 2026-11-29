@@ -418,6 +418,23 @@ export function buildLaneGraph(map, net) {
           }
           if (hit) { back = d; break; }
         }
+        // (and where the lane's end lies in the very line of a movement coming the other way - two carriageways
+        // drawn into one where they part - as far back as the two run through each other: there the car waiting
+        // at the line and the one coming across stand nose to nose, each for the other)
+        let reach = 0, nearest = Infinity;
+        for (let d = 0, clear = 0; d <= 30 && clear < 2; d += 0.5) {
+          const px = end[0] - ux * d, pz = end[1] - uz * d;
+          let hit = false;
+          for (let i = 1; i < m.pts.length && !hit; i++) {
+            const a = m.pts[i - 1], b = m.pts[i], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.min(1, Math.max(0, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2));
+            const off = Math.hypot(px - a[0] - dx * t, pz - a[1] - dz * t);
+            hit = off < 2.5 && (dx * ux + dz * uz) / Math.sqrt(l2) < -0.9;                // (2.5: room for two cars to pass)
+            if (hit) nearest = Math.min(nearest, off);
+          }
+          if (hit) { clear = 0; reach = d; } else clear += 0.5;
+        }
+        // (only where the two really are in one line somewhere: an oncoming lane merely close by is how streets are)
+        if (nearest < 1 && reach > back) back = reach;
       }
       lane.setback = back ? Math.min(lane.len - 6, back + 0.5) : 0;
       if (!(lane.setback > 0)) lane.setback = 0;

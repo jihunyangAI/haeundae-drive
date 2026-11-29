@@ -44,6 +44,7 @@ export async function loadMap(dir) {
       grid[j * nx + i] = land[j * nx + i] ? Math.max(LAND_MIN, hAt(x0 + i * GROUND_CELL, z0 + j * GROUND_CELL)) : SEA_BED;
     }
   }
+  map.stats.cleared = clearLandings(map.roads);
   const built = shapeRoads(map, grid, land, nx, nz), find = deckFinder(built.decks), found = find.found;
   const terrain = map.ground = gridSampler(grid, nx, nz, GROUND_CELL, x0, z0);
   Object.assign(map, { decks: built.decks, cuts: built.cuts, steepest: built.steepest });
@@ -170,6 +171,76 @@ export async function loadMap(dir) {
 // Returns the structures that follow from it: decks (bridges, and the lid over an underpass) and cuts
 // (stretches of road that ended up below the ground beside them; nothing is built along those yet -
 // the ground simply slopes down to them).
+// Where a bridge or a ramp comes down to the ground, a street mapped close beside it lies partly under the
+// deck - and for the last hundred metres, where the deck is lower than a car is high, the lanes on that side
+// run into it. Such a street is moved sideways there, clear of the deck: full by where the deck is low, eased
+// back to its mapped line beyond the foot of the ramp and towards its own ends (which stay where they are,
+// for other streets join there).
+export function clearLandings(roads) {
+  const LOW = 110, PAST = 40, EASE = 25, SPACE = 10;
+  const drive = roads.filter(r => r.c === 'drive' && r.p.length >= 4), decks = drive.filter(r => r.dk || r.br);
+  const ground = drive.filter(r => !r.dk && !r.br && levelOf(r) === 0 && r.k !== 'service');
+  const ends = new Set();
+  for (const r of ground) ends.add(`${r.p[0]},${r.p[1]}`).add(`${r.p.at(-2)},${r.p.at(-1)}`);
+  // (a corner where another road joins stays where it is, like the street's own ends: roads meet by their points)
+  const met = new Map();
+  for (const r of roads) for (let i = 0; i < r.p.length; i += 2) { const k = `${r.p[i]},${r.p[i + 1]}`; met.set(k, (met.get(k) || 0) + 1); }
+  let moved = 0;
+  for (const deck of decks) {
+    for (const last of [false, true]) {
+      const n = deck.p.length / 2, at = k => (last ? [deck.p[(n - 1 - k) * 2], deck.p[(n - 1 - k) * 2 + 1]] : [deck.p[k * 2], deck.p[k * 2 + 1]]);
+      const foot = at(0);
+      if (!ends.has(`${foot[0]},${foot[1]}`)) continue;                    // (this end does not come down to a street)
+      // the deck's line back from its foot, and on beyond the foot the way it was heading
+      const line = [];
+      for (let k = 0, far = 0; k < n && far < LOW; k++) { if (k) far += Math.hypot(at(k)[0] - at(k - 1)[0], at(k)[1] - at(k - 1)[1]); line.push([...at(k), far]); }
+      if (line.length < 2) continue;
+      const l0 = Math.hypot(line[1][0] - foot[0], line[1][1] - foot[1]) || 1;
+      line.unshift([foot[0] - (line[1][0] - foot[0]) / l0 * PAST, foot[1] - (line[1][1] - foot[1]) / l0 * PAST, -PAST]);
+      // how far a point is from that line, where along it, and which way the line runs there
+      const beside = (x, z) => {
+        let best = null;
+        for (let i = 1; i < line.length; i++) {
+          const a = line[i - 1], b = line[i], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2));
+          const px = a[0] + dx * t, pz = a[1] + dz * t, d = Math.hypot(x - px, z - pz);
+          if (!best || d < best.d) best = { d, far: a[2] + (b[2] - a[2]) * t, nx: (x - px) / (d || 1), nz: (z - pz) / (d || 1), ux: dx / Math.sqrt(l2), uz: dz / Math.sqrt(l2) };
+        }
+        return best;
+      };
+      for (const road of ground) {
+        const p = road.p, side = (deck.w + road.w) / 2 + 1;
+        if (`${p[0]},${p[1]}` === `${foot[0]},${foot[1]}` || `${p.at(-2)},${p.at(-1)}` === `${foot[0]},${foot[1]}`) continue;      // (the road the ramp runs into)
+        // the street's line, a point every ten metres, with how far along it each is
+        const pts = [];
+        let length = 0;
+        for (let i = 2; i < p.length; i += 2) {
+          const ax = p[i - 2], az = p[i - 1], dx = p[i] - ax, dz = p[i + 1] - az, l = Math.hypot(dx, dz), m = Math.max(1, Math.ceil(l / SPACE));
+          for (let k = i === 2 ? 0 : 1; k <= m; k++) pts.push([ax + dx * k / m, az + dz * k / m, length + l * k / m, k === 0 || k === m]);
+          length += l;
+        }
+        const pins = pts.filter(([x, z, , corner], i) => i === 0 || i === pts.length - 1 || corner && met.get(`${x},${z}`) > 1).map(q => q[2]);
+        let any = false;
+        const out = pts.map(([x, z, s, corner], i) => {
+          const b = beside(x, z);
+          if (b.d >= side || b.d < 0.01 || pins.includes(s)) return [x, z, corner, 0];
+          // (running along beside it, not crossing under it)
+          const q = pts[Math.min(pts.length - 1, i + 1)], o = pts[Math.max(0, i - 1)], l = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1;
+          if (Math.abs((q[0] - o[0]) * b.ux + (q[1] - o[1]) * b.uz) / l < 0.94) return [x, z, corner, 0];
+          const ease = Math.min(1, ...pins.map(at => Math.abs(s - at) / EASE)) * Math.min(1, (b.far + PAST) / PAST, (LOW - b.far) / EASE);
+          const push = Math.max(0, (side - b.d) * ease);
+          if (push > 1) any = true;                    // (a hand's breadth under the edge of a deck is left alone)
+          return [x + b.nx * push, z + b.nz * push, corner, push];
+        });
+        if (!any) continue;
+        // (only the stretch that moves is given its new points; the rest keeps its corners as mapped)
+        road.p = out.filter(([, , corner, push], i) => corner || push > 0 || out[i - 1]?.[3] > 0 || out[i + 1]?.[3] > 0).flatMap(([x, z]) => [x, z]);
+        moved++;
+      }
+    }
+  }
+  return moved;
+}
+
 export const EDGE = 3;
 const RAMP = 0.07, LIFT = { 1: 12, 2: 21, 3: 30 };     // an expressway: its steepest, and how high its decks stand
 const GRADE = 0.12, DEPTH = 5.4, CLEAR = 5.6, STEP = 2.5, LID = 9.5;     // LID: how far the lid of an underpass reaches beyond the carriageway

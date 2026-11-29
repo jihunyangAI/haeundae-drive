@@ -596,7 +596,12 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       if (go && move.conflicts.some(o => o.cars.length > 0 || o.held > 0 && before(o))) { go = false; reason = '양보'; }
       // room on the far side
       if (go && move.to.cars.some(c => c.s < spec.L + 3 && c.v < 1)) { go = false; reason = '앞이 막힘'; }
-      if (go && toLine < v * v / (2 * COMFORT) + 10 && !(st.noHoldFor > 0 && st.noHold === move)) { release(); move.held++; st.hold = move; } else if (!go) stopAt(Math.max(0, toLine - (v < 1.5 || v * v / (2 * COMFORT) < toLine - (move.from.setback || 0) ? move.from.setback || 0 : 0)), reason);       // (short of the line where the line lies in the path of cars crossing)
+      if (go && toLine < v * v / (2 * COMFORT) + 10 && !(st.noHoldFor > 0 && st.noHold === move)) { release(); move.held++; st.hold = move; } else if (!go) {
+        // (short of the line where the line lies in the path of cars crossing; where it lies in the very line of
+        // those coming the other way - a long way back - as far short as firm braking still allows)
+        const back = move.from.setback || 0, easy = v < 1.5 || v * v / (2 * COMFORT) < toLine - back;
+        stopAt(Math.max(0, toLine - (easy ? back : back > 8 ? Math.min(back, Math.max(0, toLine - v * v / (2 * FIRM) - 1)) : 0)), reason);
+      }
       // a long wait at a junction without lights: creep out, as a driver would
       st.waited = !go && v < 0.3 && !signalled ? st.waited + dt : 0;
       // (and sooner when those it gives way to are all standing still: in a narrow mouth they are waiting for
