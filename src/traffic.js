@@ -93,7 +93,11 @@ export function createTraffic(graph, options = {}) {
   // a lane the car cannot wait in: part of a knot, or simply shorter than the car
   // (nor on the ring of a small roundabout: a car standing there, waiting for a way off that those waiting to
   // come on are standing in, holds the whole of it)
-  const passing = (car, lane) => lane.link.short || lane.round || lane.len < car.len + 4;
+  // (but a stretch of alley within a knot - one lane each way - with room for two cars or more is a place to wait
+  // like any other. Booked through from one junction back, a car out of the alley held the main road's crossing
+  // for as long as it took to get there, and seldom found it all free at once. On the wider stretches and the
+  // slip roads of a knot waiting was tried too, and locked them: there the way through is still booked.)
+  const passing = (car, lane) => lane.link.short && !(lane.len >= 15 && lane.road.ln === 1 && !lane.road.ow) || lane.round || lane.len < car.len + 4;
   const plan = (car, lane) => {
     car.next = chooseNext(car, lane);
     car.beyond = [];
