@@ -312,6 +312,24 @@ export function buildLaneGraph(map, net) {
     }
     return best;
   };
+  // Can one get from the point one street comes in at to the point another leaves from? At a junction spread
+  // over several points the only way between the two may run against a one-way stretch. That alone bars nothing:
+  // a turn across the other carriageway is often drawn so. But two cases of it are no turn at all (see `wrong`
+  // below): a hop sideways from one carriageway onto another running beside it, and a turn whose way out begins
+  // a long way back on the other side - the curve drawn for that ran back up the road and round on itself, and
+  // the car on it stood nose to nose with the first one out.
+  const reach = (j, from, goal, any) => {
+    const list = inside.get(j) || [], seen = new Set([from]), queue = [from];
+    while (queue.length && !seen.has(goal)) {
+      const n = queue.shift();
+      for (const [a, b, , oneway] of list) {
+        if (a === n && !seen.has(b)) { seen.add(b); queue.push(b); }
+        if (b === n && (any || !oneway) && !seen.has(a)) { seen.add(a); queue.push(a); }
+      }
+    }
+    return seen.has(goal);
+  };
+  const against = (j, arm, b) => arm.node !== b.node && reach(j, arm.node, b.node, true) && !reach(j, arm.node, b.node, false);
   const along = (j, arm, to, p0, p3) => {
     const list = inside.get(j), goal = to.from.node;
     if (!list || arm.node === goal) return null;
@@ -334,7 +352,20 @@ export function buildLaneGraph(map, net) {
     if (!mid.length) return null;
     const first = nearest(p0), last = nearest(p3);
     if (last <= first) return null;
-    const between = mid.slice(first, last + 1);
+    // (kept to the side of those stretches that the lane lies on, easing over to the side of the lane it runs
+    // into: the stretches are the middle of the tarmac, and the two lanes of a street both drawn down the middle
+    // would be one lane for as long as they ran together, each car waiting for the one beside it)
+    const across = i => { const [ux, uz] = unit(mid[Math.max(0, i - 1)], mid[Math.min(mid.length - 1, i + 1)]); return [-uz, ux]; };
+    // (how far to the side of the middle of its own street a lane lies where it meets the junction)
+    const aside = (q, a, sign) => {
+      const ends = [...a.entries.map(l => l.pts.at(-1)), ...a.exits.map(l => l.pts[0])], cx = ends.reduce((s, e) => s + e[0], 0) / ends.length, cz = ends.reduce((s, e) => s + e[1], 0) / ends.length;
+      return ((q[0] - cx) * -a.dir[1] + (q[1] - cz) * a.dir[0]) * sign;
+    };
+    const d0 = aside(p0, arm, 1), d3 = aside(p3, to.from, -1);
+    // (its own side kept over the first part of the way, where the lanes of one street run together)
+    const run = [0];
+    for (let i = first + 1; i <= last; i++) run.push(run.at(-1) + Math.hypot(mid[i][0] - mid[i - 1][0], mid[i][1] - mid[i - 1][1]));
+    const between = mid.slice(first, last + 1).map((p, k) => { const n = across(first + k), t = Math.min(1, Math.max(0, (run[k] / (run.at(-1) || 1) - 0.4) / 0.6)), d = d0 + (d3 - d0) * t * t * (3 - 2 * t); return [p[0] + n[0] * d, p[1] + n[1] * d]; });
     let line = [p0, ...between.filter(p => Math.hypot(p[0] - p0[0], p[1] - p0[1]) > 4 && Math.hypot(p[0] - p3[0], p[1] - p3[1]) > 4), p3];
     line = line.filter((p, i) => !i || Math.hypot(p[0] - line[i - 1][0], p[1] - line[i - 1][1]) > 0.5);
     for (let pass = 0; pass < 2 && line.length > 2; pass++) {
@@ -348,16 +379,19 @@ export function buildLaneGraph(map, net) {
     }
     return line;
   };
+  const spares = new Map(), routedMoves = new Set();        // (a move's other path, along the stretches; the moves laid along them)
   const connect = (j, arm, from, to, turn) => {
     const p0 = from.pts.at(-1), p3 = to.pts[0], d0 = unit(from.pts.at(-2), p0), d3 = unit(p3, to.pts[1]);
-    let pts = curve(p0, d0, p3, d3, turn === 'S' ? 0.33 : turn === 'U' ? 0.7 : 0.42);
+    let spare = null, routed = false, pts = curve(p0, d0, p3, d3, turn === 'S' ? 0.33 : turn === 'U' ? 0.7 : 0.42);
     if (j.nodes.length > 1 && turn !== 'U' && !globalThis.__straightMoves) {
       const way = along(j, arm, to, p0, p3);
       // (only where the curve really leaves the tarmac: inside a wide junction a curve straight across is
       // as good, and paths drawn along the same few stretches get in each other's way)
-      if (way && way.length > 2 && pts.some(p => off(p, way) > 3) && pts.some(p => offRoad(p[0], p[1]) > 1.5)) pts = way;
+      if (way && way.length > 2) { if (pts.some(p => off(p, way) > 3) && pts.some(p => offRoad(p[0], p[1]) > 1.5)) { pts = way; routed = true; } else spare = way; }
     }
     const move = { id: moves.length, junction: j, arm, from, to, turn, pts, len: lengthOf(pts), conflicts: [], wide: [], opposed: false, yields: false, priority: 3 };
+    if (spare) spares.set(move, spare);
+    if (routed) routedMoves.add(move);
     moves.push(move);
     j.moves.push(move);
     from.out.push(move);
@@ -375,6 +409,23 @@ export function buildLaneGraph(map, net) {
         const back = Math.abs(angle) > 155 && arm.road.ow && b.road.ow;
         return { arm: b, angle, turn: Math.abs(angle) < 40 ? 'S' : back ? 'U' : angle > 0 ? 'L' : 'R' };
       }).filter(e => e.turn !== 'U').sort((a, b) => b.angle - a.angle);
+      // (at a junction spread over several points the exits of one kind are taken as they lie, seen from here:
+      // a slip road that begins away to the right may bear to the left of the street beside it, and lanes dealt
+      // out by bearing alone would then cross each other on the way over)
+      if (j.nodes.length > 1) {
+        const mid = lanes => { const q = lanes.map(l => (lanes === arm.entries ? l.pts.at(-1) : l.pts[0])); return [q.reduce((s, p) => s + p[0], 0) / q.length, q.reduce((s, p) => s + p[1], 0) / q.length]; };
+        const here = mid(arm.entries), kind = { L: 0, S: 1, R: 2 };
+        for (const e of exits) {
+          const p = mid(e.arm.exits), r = [p[0] - here[0], p[1] - here[1]];
+          e.seen = deg(Math.atan2(-(arm.dir[0] * r[1] - arm.dir[1] * r[0]), arm.dir[0] * r[0] + arm.dir[1] * r[1]));
+          e.far = Math.hypot(r[0], r[1]);
+        }
+        const wrong = e => against(j, arm, e.arm) && (e.turn === 'S' ? Math.abs(e.seen) > 45 && arm.road.ow && e.arm.road.ow : (e.turn === 'R' ? e.seen > 20 : e.seen < -20) && e.far > 40);
+        for (let i = exits.length - 1; i >= 0; i--) if (wrong(exits[i])) exits.splice(i, 1);
+        // (a bearing is taken on the same turn of the compass as the heading it goes with)
+        for (const e of exits) e.seen = e.angle + ((e.seen - e.angle + 540) % 360) - 180;
+        exits.sort((a, b) => kind[a.turn] - kind[b.turn] || b.seen - a.seen);
+      }
       arm.turns = exits.map(e => e.turn);
       if (!exits.length) {                                  // dead end: turn round, if the street is two-way
         if (arm.exits.length) for (const from of arm.entries) connect(j, arm, from, arm.exits[0], 'U');
@@ -391,11 +442,18 @@ export function buildLaneGraph(map, net) {
       // (an alley leaving almost straight ahead, beside the main road as it carries on, is such a turning too)
       const small = e => e.arm.rank <= 2 && e.arm.rank < arm.rank, on = exits.findIndex(e => e.turn === 'S' && !small(e));
       const side = e => !lit && n > 1 && on >= 0 && small(e);
-      const weights = exits.map(e => (side(e) ? 0 : e.turn === 'S' ? 2 : 1)), total = weights.reduce((a, b) => a + b, 0);
+      // (at a junction spread over several points, where the street carries straight on from the very point it
+      // comes in at, another way "straight on" that leaves from a point further over is a slip road off it: it
+      // too is made from the lane on its side, and into the lane that lies nearest - both lanes of the street go on)
+      // (going on with as many lanes as it came with, that is: a single lane leaving from the same point is itself
+      // the turning, and the street is the wider way further over)
+      const onward = j.nodes.length > 1 && !arm.road.dk ? exits.findIndex(e => e.turn === 'S' && e.arm.node === arm.node && e.arm.exits.length >= n && !small(e)) : -1;
+      const slip = e => n > 1 && onward >= 0 && e.turn === 'S' && e.arm.node !== arm.node && !e.arm.road.dk;
+      const weights = exits.map(e => (side(e) || slip(e) ? 0 : e.turn === 'S' ? 2 : 1)), total = weights.reduce((a, b) => a + b, 0);
       let w0 = 0;
       exits.forEach((e, k) => {
         const lo = w0 / total, hi = (w0 += weights[k]) / total;
-        const users = side(e) ? [arm.entries[k < on ? 0 : n - 1]] : arm.entries.filter((_, i) => i / n < hi - 1e-6 && (i + 1) / n > lo + 1e-6), m = e.arm.exits.length;
+        const users = slip(e) ? [arm.entries[k < onward ? 0 : n - 1]] : side(e) ? [arm.entries[k < on ? 0 : n - 1]] : arm.entries.filter((_, i) => i / n < hi - 1e-6 && (i + 1) / n > lo + 1e-6), m = e.arm.exits.length;
         users.forEach((from, rank) => {
           let target;
           if (e.turn === 'L') target = Math.min(rank, m - 1);
@@ -403,7 +461,7 @@ export function buildLaneGraph(map, net) {
           else target = Math.min(m - 1, Math.max(0, from.index - (n - m > 0 && users[0].index > 0 ? users[0].index : 0)));
           // On the expressway roads join at a fine angle, from one side: a lane carries on into the lane that
           // lies nearest ahead of it, so that a ramp runs into the outside lane and not across the carriageway.
-          if (e.turn === 'S' && (arm.road.dk || e.arm.road.dk)) {
+          if (e.turn === 'S' && (arm.road.dk || e.arm.road.dk || slip(e))) {
             const end = from.pts.at(-1);
             let nearest = Infinity;
             e.arm.exits.forEach((lane, i) => { const d = Math.hypot(lane.pts[0][0] - end[0], lane.pts[0][1] - end[1]); if (d < nearest) { nearest = d; target = i; } });
@@ -416,6 +474,13 @@ export function buildLaneGraph(map, net) {
           if (n === 1 && m > 1 && e.turn === 'S' && !arm.road.dk && !e.arm.road.dk && !arm.road.k.endsWith('_link')) e.arm.exits.forEach((lane, i) => { if (i !== target) connect(j, arm, from, lane, e.turn); });
         });
       });
+      // (a curve straight across that cuts through the path of the lane beside it, where that one keeps to the
+      // stretches of the junction, is laid along them too - if it is then clear of every lane beside it)
+      const mine = j.moves.filter(m => m.arm === arm), beside = (m, pts) => mine.filter(o => o.from !== m.from && o.to !== m.to && tooClose(pts, o.pts, 1.5));
+      for (const m of mine) {
+        const spare = spares.get(m);
+        if (spare && beside(m, m.pts).some(o => routedMoves.has(o)) && !beside(m, spare).length) { m.pts = spare; m.len = lengthOf(spare); routedMoves.add(m); }
+      }
     }
     // which movements get in each other's way: they cross, or end in the same lane
     for (let a = 0; a < j.moves.length; a++) {

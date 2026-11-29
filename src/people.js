@@ -102,11 +102,15 @@ export function createPeople(walks, options = {}) {
   // Is the body of a car a step ahead of this person (and not already all round them)?
   // The player's car counts as well, when it is given with its heading and size ({ ux, uz, len, kind: { wid } }).
   function carAhead(p, cars, player) {
-    const within = (c, x, z, grow) => {
-      const dx = x - c.x, dz = z - c.z;
+    const within = (c, x, z, grow, lead = 0) => {
+      const dx = x - c.x - c.ux * lead, dz = z - c.z - c.uz * lead;
       return Math.abs(dx * c.ux + dz * c.uz) < c.len / 2 + grow && Math.abs(dx * c.uz - dz * c.ux) < c.kind.wid / 2 + grow;
     };
-    const inWay = c => Math.abs(c.x - p.x) < 8 && Math.abs(c.z - p.z) < 8 && within(c, p.x + p.ux * 0.9, p.z + p.uz * 0.9, 0.45) && !within(c, p.x, p.z, 0.2);
+    // (a car of the traffic that is moving is looked for where it will be in a moment as well: one coming by
+    // from the side is not yet a step ahead when the step is taken, and its driver, who looks along the road
+    // some way in front of the bonnet, does not see somebody walking into its wing)
+    const soon = c => (c.v > 0.5 ? Math.min(c.v, 6) * 0.6 : 0);
+    const inWay = c => Math.abs(c.x - p.x) < 8 && Math.abs(c.z - p.z) < 8 && (within(c, p.x + p.ux * 0.9, p.z + p.uz * 0.9, 0.45) || (soon(c) > 0 && within(c, p.x + p.ux * 0.9, p.z + p.uz * 0.9, 0.45, soon(c)))) && !within(c, p.x, p.z, 0.2);
     for (const c of cars) if (inWay(c)) return 1;
     return player && player.len && inWay(player) ? 2 : 0;         // 2: it is the player's car
   }
