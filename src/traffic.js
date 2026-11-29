@@ -79,7 +79,9 @@ export function createTraffic(graph, options = {}) {
     // (and a long vehicle does not turn into a street of one lane for both ways, if there is any other way to go:
     // it cannot get past whoever waits there to come out, and they cannot come out past it)
     const lorry = car.len > 7 && list.some(m => m.to.road.ln !== 1 || m.to.road.ow || m.to.road === lane.road), tight = m => lorry && m.to.road.ln === 1 && !m.to.road.ow && m.to.road !== lane.road;
-    const straight = car.kind.major && list.some(m => m.turn === 'S' && !tight(m)), liking = m => (tight(m) || straight && m.turn !== 'S' ? 0 : PICK[m.turn]);
+    const straight = car.kind.major && list.some(m => m.turn === 'S' && !tight(m)), liking = m => (tight(m) || straight && m.turn !== 'S' ? 0 : PICK[m.turn] / (m.spread || 1));
+    // (several lanes of one street to turn into are one choice of where to go, not several)
+    for (const m of list) m.spread ??= lane.out.filter(o => o.to.from === m.to.from).length;
     let roll = rand() * list.reduce((s, m) => s + liking(m), 0);
     for (const m of list) { if (!liking(m)) continue; roll -= liking(m); if (roll <= 0) return m; }
     return list.findLast(m => liking(m)) || list.at(-1);

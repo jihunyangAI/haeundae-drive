@@ -390,6 +390,11 @@ export function buildLaneGraph(map, net) {
             e.arm.exits.forEach((lane, i) => { const d = Math.hypot(lane.pts[0][0] - end[0], lane.pts[0][1] - end[1]); if (d < nearest) { nearest = d; target = i; } });
           }
           connect(j, arm, from, e.arm.exits[target], e.turn);
+          // (straight on out of a street of one lane into a wider one, a driver takes whichever lane suits where he
+          // is going next: all of them are offered. With only the nearest, everyone from the narrow street is fed
+          // into one lane - and where that lane must then turn, round a block of one-way streets, into a ring that
+          // fills up. Not a slip road, which joins the lane beside it; nor a turning, made into the lane on its side.)
+          if (n === 1 && m > 1 && e.turn === 'S' && !arm.road.dk && !e.arm.road.dk && !arm.road.k.endsWith('_link')) e.arm.exits.forEach((lane, i) => { if (i !== target) connect(j, arm, from, lane, e.turn); });
         });
       });
     }
