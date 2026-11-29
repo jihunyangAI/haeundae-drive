@@ -189,7 +189,14 @@ export function buildLaneGraph(map, net) {
   // short stretches are kept as (short) lanes instead, each meeting point a small junction of its own,
   // without signals or paint.
   const armCount = new Map();
-  for (const l of links) if (!l.internal) for (const n of [l.a, l.b]) armCount.set(find(n), (armCount.get(find(n)) || 0) + 1);
+  // (counted by streets: the two carriageways of a divided road are one street, though they come as two stretches.
+  // Two divided roads crossing - four meeting points a few metres apart, eight stretches - is an ordinary crossroads,
+  // and left as four little junctions each with lights of its own it locked solid.)
+  // (not where a stretch long enough to be a street leaves the group and comes back into it: as one junction that
+  // would be a way out leading straight in again, and there the stretches are counted one by one as before)
+  const round = new Set();
+  for (const l of links) if (!l.internal && l.s1 - l.s0 >= 15 && find(l.a) === find(l.b)) round.add(find(l.a));
+  for (const l of links) if (!l.internal) for (const n of [l.a, l.b]) armCount.set(find(n), (armCount.get(find(n)) || 0) + (l.road.ow && !round.has(find(n)) ? 0.5 : 1));
   const knots = new Set([...armCount].filter(([, n]) => n > MAX_ARMS).map(([root]) => root));
   // (a stretch long enough to drive on, but with both its ends at points of one group that makes a single
   // junction, lies inside that junction all the same: as a lane of its own it would be a place to pull up in the
@@ -575,10 +582,11 @@ export function buildLaneGraph(map, net) {
     // (and never up on the decks of the expressway, where roads only part and merge)
     // (a meeting of more streets than usual at one point is still one junction, and with every arm made to
     // stop it only locks up: it gets lights like any other. A tangle of several points stays without.)
+    // (a street whose only way on is a loop for turning round beyond the edge of the map brings no traffic to wait for)
     // (a crossing spread over several points, with ways across it sixty metres long and more, is no place to
     // feel a way over by give-way rules: there the slip roads count as the streets they belong to)
     const wide = j.nodes.length > 1 && j.moves.some(m => m.len > 60);
-    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk) && j.arms.filter(a => SIGNALISED.test(wide ? a.road.k.replace('_link', '') : a.road.k)).length >= 3 && (!wide || j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 2) && j.arms.filter(a => a.entries.length).length >= 2 ? programme(j) : null;
+    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk) && j.arms.filter(a => SIGNALISED.test(wide ? a.road.k.replace('_link', '') : a.road.k)).length >= 3 && (!wide || j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 2) && j.arms.filter(a => a.entries.length && j.moves.some(m => m.arm === a && !m.edge)).length >= 2 ? programme(j) : null;
     if (plan && plan.stages.length >= 2) {
       j.control = 'signal';
       j.signal = plan;

@@ -124,7 +124,11 @@ export function createTraffic(graph, options = {}) {
   const long = car => car.len > 7;
   // Are two things on different levels - one on a bridge, the other on the road under it? By their heights
   // where the game gives them (car.y), else by the level of the lanes they are on.
-  const apart = (a, b) => (a.y !== undefined && b.y !== undefined ? Math.abs(a.y - b.y) > 3 : (a.path?.level | 0) !== (b.path?.level | 0));
+  // (without heights to go by - the checks that run with no world - a lane is on its level, and a movement across a
+  // junction on the level of either lane it joins: one from a deck down a ramp is not on the ground under it. It
+  // used to count as ground level, and the cars on it and those on the street below stood for each other for good.)
+  const on = p => (p ? (p.turn ? [p.from.level | 0, p.to.level | 0] : [p.level | 0]) : [0]);
+  const apart = (a, b) => (a.y !== undefined && b.y !== undefined ? Math.abs(a.y - b.y) > 3 : !on(a.path).some(l => on(b.path).includes(l)));
   const hold = (car, move) => { car.held.push(move); move.held++; move.by.push(car); };
   // Is a movement that someone has leave for about to be used? Leave through a knot is taken a long way back - a
   // whole string of short lanes before the car gets there - and held like a wall all that while, it kept a steady
