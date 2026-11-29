@@ -64,6 +64,8 @@ export function createTraffic(graph, options = {}) {
   // (`been`: lanes already on the way planned - a way round a ring of short lanes is not taken a second time)
   const chooseNext = (car, lane, been) => {
     let list = lane.out;
+    // (at the edge of the map the street goes on: the cars drive off the end of it and do not turn round)
+    if (list.length && list.every(m => m.edge)) return null;
     if (been) {
       const fresh = list.filter(m => !been.includes(m.to));
       if (!fresh.length) return null;

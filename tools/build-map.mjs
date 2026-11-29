@@ -3,7 +3,7 @@
 //   public/map/<region>/z_<i>_<j>.json  one per zone: buildings, areas and lines that touch it
 // Usage: node tools/build-map.mjs
 
-import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
 import { PNG } from 'pngjs';
 import { REGION, projection, mapped, onExpressway, tileX, tileY } from './region.mjs';
 
@@ -98,8 +98,12 @@ for (const e of osm) {
   // (the expressway is kept through the box where it alone is mapped)
   const express = /^(trunk|motorway)$/.test(base);
   const underground = t.tunnel && t.tunnel !== 'no';
-  for (const pts of clipLine(ring(e.geometry, true).pts, express && !underground ? (x, z) => mapped(x, z) || onExpressway(x, z) : mapped)) {
+  const whole = ring(e.geometry, true).pts, same = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.02;
+  for (const pts of clipLine(whole, express && !underground ? (x, z) => mapped(x, z) || onExpressway(x, z) : mapped)) {
     const road = { k: t.highway, n: t.name || '', p: flat(pts), len: r2(length(pts)) };
+    // (an end made by the edge of the map, not by the street: 1 the first point, 2 the last. The street goes on there)
+    const cut = (same(pts[0], whole[0]) ? 0 : 1) + (same(pts.at(-1), whole.at(-1)) ? 0 : 2);
+    if (cut) road.cut = cut;
     if (t.bridge && t.bridge !== 'no') road.br = Number(t.layer) || 1;
     if (t.tunnel && t.tunnel !== 'no') road.tn = 1;
     // a bridge the game builds and lets you drive over; the elevated expressway at the edge of the map is only drawn
@@ -119,6 +123,53 @@ for (const e of osm) {
     roads.push(road);
   }
 }
+
+// ---------- places drawn by hand ----------
+// Where the real streets are too much of a tangle to drive (flyover, slip roads and streets on top of each
+// other), a part of the map is taken out and roads drawn for the game put in its place: tools/redraw/*.json.
+//   removeWithin { x, z, r, kinds }: every road of these kinds with a point inside the circle goes, but for `keepLinks`
+//   remove [[first point], [last point]]: this road goes (it must be found, and only once)
+//   add { k, n, ln, ow, ms?, any?, p: [[x, z], ...] }: a road put in (any: a turn into it may take any of its lanes)
+const redrawn = [];
+for (const file of (await readdir(new URL('./redraw/', import.meta.url)).catch(e => { if (e.code === 'ENOENT') return []; throw e; })).filter(f => f.endsWith('.json')).sort()) {
+  let plan;
+  try { plan = JSON.parse(await readFile(new URL(`./redraw/${file}`, import.meta.url), 'utf8')); } catch (e) { throw new Error(`${file}: ${e.message}`); }
+  const ends = (road, [a, b]) => Math.hypot(road.p[0] - a[0], road.p[1] - a[1]) < 1 && Math.hypot(road.p.at(-2) - b[0], road.p.at(-1) - b[1]) < 1;
+  const gone = new Set();
+  for (const pair of plan.remove || []) {
+    const found = roads.filter(r => r.c === 'drive' && ends(r, pair));
+    if (found.length !== 1) throw new Error(`${file}: ${found.length} roads from ${pair[0]} to ${pair[1]} (wanted one)`);
+    gone.add(found[0]);
+  }
+  const zone = plan.removeWithin;
+  if (zone) {
+    for (const pair of plan.keepLinks || []) if (roads.filter(r => r.c === 'drive' && ends(r, pair)).length !== 1) throw new Error(`${file}: no one road to keep from ${pair[0]} to ${pair[1]}`);
+    for (const r of roads) {
+      if (r.c !== 'drive' || !zone.kinds.includes(r.k) || (plan.keepLinks || []).some(pair => ends(r, pair))) continue;
+      // (a point of it inside the circle, or a stretch of it passing through)
+      for (let i = 0; i < r.p.length; i += 2) {
+        const ax = r.p[Math.max(0, i - 2)], az = r.p[Math.max(1, i - 1)], dx = r.p[i] - ax, dz = r.p[i + 1] - az, t = Math.min(1, Math.max(0, ((zone.x - ax) * dx + (zone.z - az) * dz) / (dx * dx + dz * dz || 1)));
+        if (Math.hypot(ax + dx * t - zone.x, az + dz * t - zone.z) < zone.r) { gone.add(r); break; }
+      }
+    }
+  }
+  for (let i = roads.length - 1; i >= 0; i--) if (gone.has(roads[i])) roads.splice(i, 1);
+  // (a point drawn where a road of the map ends is that end exactly: roads join where their points are the same)
+  const kept = roads.filter(r => r.c === 'drive').flatMap(r => [[r.p[0], r.p[1]], [r.p.at(-2), r.p.at(-1)]]);
+  const snap = q => kept.reduce((best, e) => (Math.hypot(e[0] - q[0], e[1] - q[1]) < Math.min(1.5, Math.hypot(best[0] - q[0], best[1] - q[1]) || Infinity) ? e : best), q);
+  for (const d of plan.add || []) {
+    d.p = d.p.map((q, i) => (i === 0 || i === d.p.length - 1 ? snap(q) : q)).filter((q, i, all) => !i || Math.hypot(q[0] - all[i - 1][0], q[1] - all[i - 1][1]) > 0.05);
+    const base = d.k.replace(/_link$/, '');
+    if (!DRIVE[base] || base === 'service' || d.p.length < 2) throw new Error(`${file}: cannot draw a road of kind ${d.k} with ${d.p.length} points`);
+    const [, laneW] = DRIVE[base];
+    const road = { k: d.k, n: d.n || '', p: flat(d.p), len: r2(length(d.p)), c: 'drive', ln: d.ln, ls: 'drawn', ow: d.ow ? 1 : 0, w: r2(d.ln * laneW + 1) };
+    if (d.ms) road.ms = d.ms;
+    if (d.any) road.any = 1;
+    roads.push(road);
+  }
+  redrawn.push({ file, name: plan.name, removed: gone.size, added: (plan.add || []).length });
+}
+if (redrawn.length) console.log('redrawn:', JSON.stringify(redrawn));
 
 // ---------- buildings ----------
 const LEVEL_H = { apartments: 2.9, residential: 2.9, house: 3, commercial: 3.8, office: 3.8, retail: 4, hotel: 3.4 };

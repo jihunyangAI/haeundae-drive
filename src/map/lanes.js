@@ -407,7 +407,10 @@ export function buildLaneGraph(map, net) {
         const angle = deg(Math.atan2(-cross, dot));         // positive: to the left
         // doubling back onto the other carriageway of the same divided road is not offered; a sharp turn into another street is
         const back = Math.abs(angle) > 155 && arm.road.ow && b.road.ow;
-        return { arm: b, angle, turn: Math.abs(angle) < 40 ? 'S' : back ? 'U' : angle > 0 ? 'L' : 'R' };
+        // (from one carriageway of a street onto the other where the two part - they need not lie quite side by side
+        // there - is doubling back as well, if there is another way on: see below)
+        const parting = !back && Math.abs(angle) > 135 && arm.road.ow && b.road.ow && !!arm.road.n && arm.road.n === b.road.n;
+        return { arm: b, angle, parting, turn: Math.abs(angle) < 40 ? 'S' : back ? 'U' : angle > 0 ? 'L' : 'R' };
       }).filter(e => e.turn !== 'U').sort((a, b) => b.angle - a.angle);
       // (at a junction spread over several points the exits of one kind are taken as they lie, seen from here:
       // a slip road that begins away to the right may bear to the left of the street beside it, and lanes dealt
@@ -426,9 +429,16 @@ export function buildLaneGraph(map, net) {
         for (const e of exits) e.seen = e.angle + ((e.seen - e.angle + 540) % 360) - 180;
         exits.sort((a, b) => kind[a.turn] - kind[b.turn] || b.seen - a.seen);
       }
+      // (where the carriageway only ends and its fellow begins, round the end of the island, that is the way on and stays)
+      if (exits.some(e => !e.parting)) for (let i = exits.length - 1; i >= 0; i--) if (exits[i].parting) exits.splice(i, 1);
       arm.turns = exits.map(e => e.turn);
       if (!exits.length) {                                  // dead end: turn round, if the street is two-way
-        if (arm.exits.length) for (const from of arm.entries) connect(j, arm, from, arm.exits[0], 'U');
+        // (where it is the edge of the map that ends it the street goes on, and the traffic with it: a main road's
+        // worth of cars all turning round at a line nobody can see only jams the way back. The turn is still drawn,
+        // marked `edge`, for the player's car to be shown the way back by - the traffic does not take it)
+        const p = arm.road.p, at = (x, z) => Math.hypot(arm.node.x - x, arm.node.z - z) < 0.5;
+        const edge = j.arms.length === 1 && !!((arm.road.cut & 1 && at(p[0], p[1])) || (arm.road.cut & 2 && at(p.at(-2), p.at(-1))));
+        if (arm.exits.length) for (const from of arm.entries) { connect(j, arm, from, arm.exits[0], 'U'); if (edge) moves.at(-1).edge = true; }
         continue;
       }
       // Share the lanes out among the exits in order, straight on counting double: the left lane turns
@@ -472,6 +482,9 @@ export function buildLaneGraph(map, net) {
           // into one lane - and where that lane must then turn, round a block of one-way streets, into a ring that
           // fills up. Not a slip road, which joins the lane beside it; nor a turning, made into the lane on its side.)
           if (n === 1 && m > 1 && e.turn === 'S' && !arm.road.dk && !e.arm.road.dk && !arm.road.k.endsWith('_link')) e.arm.exits.forEach((lane, i) => { if (i !== target) connect(j, arm, from, lane, e.turn); });
+          // (and into a road drawn for the game with `any`: a short one whose lanes lead different ways at its far
+          // end - the way up to the bridge from the inside lane only - so that whoever turns in can take the lane he wants)
+          else if (m > 1 && e.arm.road.any && e.turn !== 'S') e.arm.exits.forEach((lane, i) => { if (i !== target) connect(j, arm, from, lane, e.turn); });
         });
       });
       // (a curve straight across that cuts through the path of the lane beside it, where that one keeps to the
