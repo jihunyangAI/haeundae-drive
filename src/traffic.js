@@ -56,7 +56,7 @@ export function createTraffic(graph, options = {}) {
   respond(graph);                  // (the lights at odd-shaped junctions answer to what is waiting)
   const signalOf = options.signalOf || (j => signalState(j, time));
   for (const lane of graph.lanes) { measure(lane); lane.cars = []; lane.limit = limitOf(lane.road) / 3.6; }
-  for (const move of graph.moves) { measure(move); move.cars = []; move.held = 0; move.speed = turnSpeed(move); }
+  for (const move of graph.moves) { measure(move); move.cars = []; move.held = 0; move.by = []; move.speed = turnSpeed(move); }
   const cars = [], events = [], stats = { spawned: 0, left: 0, stuck: 0, ranRed: 0, crossed: 0, bumped: 0, busStops: 0, why: {}, where: [] };
   let nextId = 1, nearby = [], nearbyAt = -9, nearbyFor = [0, 0];
   const totalWeight = list => list.reduce((s, k) => s + k.weight, 0);
@@ -121,12 +121,28 @@ export function createTraffic(graph, options = {}) {
   // Are two things on different levels - one on a bridge, the other on the road under it? By their heights
   // where the game gives them (car.y), else by the level of the lanes they are on.
   const apart = (a, b) => (a.y !== undefined && b.y !== undefined ? Math.abs(a.y - b.y) > 3 : (a.path?.level | 0) !== (b.path?.level | 0));
-  const hold = (car, move) => { car.held.push(move); move.held++; };
+  const hold = (car, move) => { car.held.push(move); move.held++; move.by.push(car); };
+  // Is a movement that someone has leave for about to be used? Leave through a knot is taken a long way back - a
+  // whole string of short lanes before the car gets there - and held like a wall all that while, it kept a steady
+  // stream on the main road from ever letting a side road out. One whose holders (cars of the traffic: the
+  // player's leave is counted in `held` only, and always stands) are all still well short of it is let be.
+  const SOON = 6;                              // seconds
+  const due = (c, o) => {
+    // (from its front; and one standing or crawling is reckoned as getting going: it will not take all day)
+    let d = c.path.len - c.s - c.len / 2, list = c.beyond;
+    if (c.path === o) return 0;
+    if (c.path.turn) d += c.path.to.len; else list = c.next ? [c.next, ...c.beyond] : [];
+    for (const m of list) { if (m === o) return d / Math.max(c.v, 4.5); d += m.len + m.to.len; }
+    return 0;
+  };
+  const taken = o => o.held > 0 && (o.held > o.by.length || o.by.some(c => due(c, o) < SOON));
   const release = (car, move) => {
     const at = car.held.indexOf(move);
     if (at < 0) return;
     car.held.splice(at, 1);
     move.held--;
+    const who = move.by.indexOf(car);
+    if (who >= 0) move.by.splice(who, 1);
   };
 
   function remove(car) {
@@ -167,7 +183,7 @@ export function createTraffic(graph, options = {}) {
     // a bus is swinging past on a movement beside this one (one standing in a queue is no danger)
     if (!long(car) && move.wide.some(o => o.cars.some(c => long(c) && c.v > 0.3))) { car.why = 'crossing'; return false; }
     for (const o of long(car) ? move.wide : move.conflicts) {
-      if (o.held > 0) { car.why = 'crossing'; return false; }
+      if (taken(o)) { car.why = 'crossing'; return false; }
       if (!move.conflicts.includes(o)) continue;
       // give way to traffic that comes first and is about to arrive
       const first = signalled ? move.yields && !o.yields && lampOf(o) === 'G' : o.priority > move.priority;

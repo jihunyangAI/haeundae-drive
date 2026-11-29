@@ -14,7 +14,7 @@ const minutes = Number(process.argv[2]) || 30, want = Number(process.argv[3]) ||
 globalThis.fetch = async url => ({ ok: true, json: async () => JSON.parse(readFileSync(new URL(`../${url}`, import.meta.url))) });
 const map = await (await import('../src/map/data.js')).loadMap('public/map/haeundae/');
 const roadUnder = c => c.path.road || (c.path.to.road.low ? c.path.to.road : c.path.from.road);
-const PLACES = [['마린시티', 0, 0], ['해운대 시내', 2000, -350], ['달맞이길 입구', 3300, -500], ['센텀 쪽', 600, -700], ['광안대교', -1420, 1360], ['광안대로 진입로', -760, -500, 'watch']];
+const PLACES = [['마린시티', 0, 0], ['해운대 시내', 2000, -350], ['달맞이길 입구', 3300, -500], ['센텀 쪽', 600, -700], ['광안대교', -1420, 1360], ['광안대로 진입로', -760, -500, 'watch'], ['남천동', -2917, 2404, 'watch'], ['송정', 4800, -2300, 'watch']];
 // 'watch': reported on, but the check does not fail on it. Round the expressway's ramps the streets below have
 // two junctions where a turning car clips one waiting beside its path a little more often than the limit
 // allows (a bus turning round on 해운대해변로, a right turn out of a side street): three touches in half an hour.
