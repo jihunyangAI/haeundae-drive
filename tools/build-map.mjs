@@ -215,7 +215,8 @@ if (redrawn.length) console.log('redrawn:', JSON.stringify(redrawn));
 {
   const MAIN = /^(trunk|primary|secondary|tertiary)(_link)?$/, ends = [];
   for (const r of roads) {
-    if (r.c !== 'drive' || !r.cut || !r.ow || !MAIN.test(r.k) || r.dk || r.br || r.tn) continue;
+    // (a deck too, where both its carriageways are decks at one height: the loop is then a piece of deck like them)
+    if (r.c !== 'drive' || !r.cut || !r.ow || !MAIN.test(r.k) || r.tn || !!r.dk !== !!r.br) continue;
     const p = r.p, n = p.length, unit = (ax, az, bx, bz) => { const l = Math.hypot(bx - ax, bz - az) || 1; return [(bx - ax) / l, (bz - az) / l]; };
     if (r.cut & 2) ends.push({ road: r, leaves: true, at: [p[n - 2], p[n - 1]], out: unit(p[n - 4], p[n - 3], p[n - 2], p[n - 1]) });
     if (r.cut & 1) ends.push({ road: r, leaves: false, at: [p[0], p[1]], out: unit(p[2], p[3], p[0], p[1]) });
@@ -226,21 +227,21 @@ if (redrawn.length) console.log('redrawn:', JSON.stringify(redrawn));
   const nearest = e => Math.min(...ends.filter(s => !s.leaves && s.road !== e.road).map(s => Math.hypot(s.at[0] - e.at[0], s.at[1] - e.at[1])), Infinity);
   for (const e of ends.filter(e => e.leaves).sort((p, q) => nearest(p) - nearest(q))) {
     const far = s => Math.hypot(s.at[0] - e.at[0], s.at[1] - e.at[1]);
-    const fellow = ends.filter(s => !s.leaves && !taken.has(s) && s.road !== e.road && far(s) > 4 && far(s) < 70 && s.out[0] * e.out[0] + s.out[1] * e.out[1] > 0.5 && (e.road.n ? s.road.n === e.road.n : !s.road.n && s.road.k === e.road.k))
+    const fellow = ends.filter(s => !s.leaves && !taken.has(s) && s.road !== e.road && far(s) > 4 && far(s) < 70 && (s.road.br || 0) === (e.road.br || 0) && s.out[0] * e.out[0] + s.out[1] * e.out[1] > 0.5 && (e.road.n ? s.road.n === e.road.n : !s.road.n && s.road.k === e.road.k))
       .sort((a, b) => (b.road.n === e.road.n && !!e.road.n) - (a.road.n === e.road.n && !!e.road.n) || far(a) - far(b))[0];
     if (!fellow) continue;
     const d = far(fellow), u = [(fellow.at[0] - e.at[0]) / d, (fellow.at[1] - e.at[1]) / d];
     // (a loop drawn round one already there, between its two ends, goes wide of it)
-    const within = made.filter(m => [m.a, m.b].every(q => (q[0] - e.at[0]) * u[0] + (q[1] - e.at[1]) * u[1] > -2 && (q[0] - e.at[0]) * u[0] + (q[1] - e.at[1]) * u[1] < d + 2 && Math.abs((q[0] - e.at[0]) * u[1] - (q[1] - e.at[1]) * u[0]) < 15));
+    const within = made.filter(m => m.br === (e.road.br || 0) && [m.a, m.b].every(q => (q[0] - e.at[0]) * u[0] + (q[1] - e.at[1]) * u[1] > -2 && (q[0] - e.at[0]) * u[0] + (q[1] - e.at[1]) * u[1] < d + 2 && Math.abs((q[0] - e.at[0]) * u[1] - (q[1] - e.at[1]) * u[0]) < 15));
     const inner = within.reduce((most, m) => Math.max(most, m.reach), 0), reach = Math.max(34, d * 1.2, inner ? inner + 30 : 0), spread = Math.max(0, (34 - d) / 2, inner ? 14 : 0);
     const a = e.at, b = fellow.at, c1 = [a[0] + e.out[0] * reach - u[0] * spread, a[1] + e.out[1] * reach - u[1] * spread], c2 = [b[0] + fellow.out[0] * reach + u[0] * spread, b[1] + fellow.out[1] * reach + u[1] * spread];
     const pts = [];
     for (let i = 0; i <= 16; i++) { const t = i / 16, m = 1 - t; pts.push([m * m * m * a[0] + 3 * m * m * t * c1[0] + 3 * m * t * t * c2[0] + t * t * t * b[0], m * m * m * a[1] + 3 * m * m * t * c1[1] + 3 * m * t * t * c2[1] + t * t * t * b[1]]); }
     if (pts.some(q => q[0] < X0 + 5 || q[0] > X1 - 5 || q[1] < Z0 + 5 || q[1] > Z1 - 5)) continue;      // (no room for it inside the rectangle of the map)
     taken.add(fellow);
-    made.push({ a: e.at, b: fellow.at, reach });
+    made.push({ a: e.at, b: fellow.at, reach, br: e.road.br || 0 });       // (br: one on a deck is not in the way of one on the ground under it)
     const ln = Math.min(e.road.ln, fellow.road.ln), [, laneW] = DRIVE[e.road.k.replace(/_link$/, '')];
-    roads.push({ k: e.road.k, n: e.road.n, p: flat(pts), len: r2(length(pts)), c: 'drive', ln, ls: 'drawn', ow: 1, w: r2(ln * laneW + 1), ms: 20, loop: 1 });
+    roads.push({ k: e.road.k, n: e.road.n, p: flat(pts), len: r2(length(pts)), c: 'drive', ln, ls: 'drawn', ow: 1, w: r2(ln * laneW + 1), ms: 20, loop: 1, ...(e.road.dk ? { dk: 1, br: e.road.br } : {}) });
     e.road.cut &= ~2; fellow.road.cut &= ~1;                  // (no longer ends of the road)
     if (!e.road.cut) delete e.road.cut;
     if (!fellow.road.cut) delete fellow.road.cut;

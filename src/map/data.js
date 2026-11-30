@@ -635,7 +635,10 @@ function deckFinder(decks) {
     for (const [deck, k] of list) {
       const [ax, az] = deck.pts[k - 1], [bx, bz] = deck.pts[k], dx = bx - ax, dz = bz - az;
       // beyond the ends of the deck there is no deck
-      if (deck.ends.some(e => (x - e.x) * e.ux + (z - e.z) * e.uz < e.inset)) continue;
+      // (just beyond them, that is: a deck that comes round on itself - a loop to turn back on, its two ends side by
+      // side - has its far end "behind" its near one, and there was a hole in it there that a car fell through)
+      // (within the half width and the little way the last stretch is carried on past an end, below, and a margin)
+      if (deck.ends.some(e => Math.hypot(x - e.x, z - e.z) < deck.half + 3 && (x - e.x) * e.ux + (z - e.z) * e.uz < e.inset)) continue;
       const raw = ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1);
       // (past a chained end the last stretch carries on straight)
       const reach = 1.6 / (Math.hypot(dx, dz) || 1);
