@@ -213,18 +213,24 @@ export function buildStreets(ctx, zone) {
     const heading = Math.atan2(f.ux, f.uz);
     // Across a bent or wide junction the spot straight ahead can land on a carriageway - even the
     // street's own. Then it stands nearer; if no spot is free the approach goes without a head.
-    const spot = [far, far - 5, far * 0.7, far * 0.5].map(d => ({ d, at: beside(f, half + 0.9, d) })).find(c => map.isLand(c.at.x, c.at.z) && !blocked(c.at));
+    // (failing every spot across the junction on the right: one on the left of the road over there, the arm reaching
+    // back over it; and failing that, the kerb by the stop line, right or left. Nearly a third of the approaches
+    // had no head at all - a driver at the line saw no light)
+    // (the near ones stand clear of the zebra crossing, which lies from one to four and a half metres past the line:
+    // beyond it, or just short of the line - not in the middle of where people step off the kerb)
+    const spots = [[1, far], [1, far - 5], [1, far * 0.7], [1, far * 0.5], [-1, far], [-1, far * 0.7], [-1, far * 0.5], [1, 5.6], [-1, 5.6], [1, -0.6], [-1, -0.6]];
+    const spot = spots.map(([side, d]) => ({ side, d, at: beside(f, side * (half + 0.9), d) })).find(c => map.isLand(c.at.x, c.at.z) && !blocked(c.at));
     if (!spot || !owns(spot.at.x, spot.at.z)) return;
-    const base = spot.at, y = base.y, ahead = spot.d;
+    const base = spot.at, y = base.y, ahead = spot.d, side = spot.side;
     put('pole', base.x, y + 3.2, base.z, 0, 0.1, 6.4, 0.1);
     posts.push({ x: base.x, z: base.z, r: 0.2 });
-    const boom = beside(f, half + 0.9 - armLen / 2, ahead), head = beside(f, half + 0.9 - armLen + 0.9, ahead);
+    const boom = beside(f, side * (half + 0.9 - armLen / 2), ahead), head = beside(f, side * (half + 0.9 - armLen + 0.9), ahead);
     put('box', boom.x, y + 6.2, boom.z, heading, armLen, 0.12, 0.12);
     // seen by the driver, left to right: red, amber, (left arrow,) green
     const roles = arm.arrow ? ['red', 'amber', 'arrow', 'green'] : ['red', 'amber', 'green'], width = roles.length * 0.47 + 0.1;
     put('box', head.x, y + 6.15, head.z, heading, width, 0.46, 0.26);
     roles.forEach((role, k) => {
-      const lamp = beside(f, half + 0.9 - armLen + 0.9 + (k - (roles.length - 1) / 2) * 0.47, ahead - 0.14);
+      const lamp = beside(f, side * (half + 0.9 - armLen + 0.9) + (k - (roles.length - 1) / 2) * 0.47, ahead - 0.14);
       put(role === 'arrow' ? 'arrowLamp' : 'lamp', lamp.x, y + 6.15, lamp.z, heading + Math.PI, 0.16, 0.16, 1, dim, { arm, role });
     });
   }

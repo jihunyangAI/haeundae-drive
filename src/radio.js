@@ -2,6 +2,25 @@
 // Channels behave like broadcasts: tuning in lands somewhere in the middle of whatever is "on air".
 const STATIC_TIME = 0.45;      // seconds of hiss when changing channel
 
+// The store the player's own files are kept in between visits. work(store) runs inside one transaction; the
+// promise resolves to the result of the request it returns (if it returns one) once the transaction is done.
+function kept(mode, work) {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') { resolve(null); return; }
+    const open = indexedDB.open('city-drive', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('mine', { autoIncrement: true });
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('mine', mode), req = work(tx.objectStore('mine'));
+        tx.oncomplete = () => { db.close(); resolve(req ? req.result : null); };
+        tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+      } catch (e) { db.close(); reject(e); }                  // (a file the store will not take, say)
+    };
+  });
+}
+
 export class Radio {
   constructor() {
     this.channels = [];
@@ -134,11 +153,35 @@ export class Radio {
   }
 
   // The player's own files. They are played from the browser's memory and never uploaded.
+  // (They are kept in the browser's own store on this device - IndexedDB - so that they are still there the next
+  // time the page is opened; "내 음악 비우기" takes them out again.)
   addFiles(files) {
     const added = [...files].filter(f => f.type.startsWith('audio/') || /\.(mp3|m4a|ogg|wav|flac|opus)$/i.test(f.name));
     for (const f of added) this.mine.tracks.push({ title: f.name.replace(/\.[^.]+$/, ''), artist: '내 파일', url: URL.createObjectURL(f), seconds: 0 });
-    if (added.length) this.tune(this.stations.indexOf(this.mine));
+    if (added.length) {
+      this.tune(this.stations.indexOf(this.mine));
+      kept('readwrite', store => { for (const f of added) store.add({ name: f.name, file: f }); }).catch(e => console.warn('my music not kept', e));
+    }
     return added.length;
+  }
+  // The files kept from before, put back on the dial (without tuning to them). Resolves to how many.
+  async restore() {
+    let rows = [];
+    try { rows = await kept('readonly', store => store.getAll()); } catch (e) { console.warn('my music not read', e); }
+    for (const r of rows || []) {
+      // (one that cannot be read is passed over, not allowed to lose the rest)
+      try { this.mine.tracks.push({ title: String(r.name).replace(/\.[^.]+$/, ''), artist: '내 파일', url: URL.createObjectURL(r.file), seconds: 0 }); } catch (e) { console.warn('my music: one file skipped', e); }
+    }
+    if (rows && rows.length) this.onchange();
+    return rows ? rows.length : 0;
+  }
+  // Takes the player's files off the dial and out of the store.
+  async clearMine() {
+    const playing = this.station === this.mine;
+    for (const t of this.mine.tracks) URL.revokeObjectURL(t.url);
+    this.mine.tracks = [];
+    if (playing) this.tune(this.channels.length ? 0 : -1); else this.onchange();
+    try { await kept('readwrite', store => store.clear()); } catch (e) { console.warn('my music not cleared', e); }
   }
 
   // Called every frame. inside: driver's view. signal: 0..1 reception (weak in a tunnel).

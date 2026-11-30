@@ -163,8 +163,12 @@ radio.onchange = () => {
   const s = radio.station;
   $('#radio-station').textContent = s ? `${s === radio.mine ? '' : 'FM '}${s.freq} · ${s.name}` : '라디오 꺼짐';
   $('#radio-track').textContent = s && radio.track ? `${radio.track.title} — ${radio.track.artist}` : '';
+  // (the way to take one's own files out again shows only while there are some)
+  $('#my-clear').classList.toggle('is-hidden', !radio.mine.tracks.length);
+  $('#my-clear').textContent = `내 음악 비우기 (${radio.mine.tracks.length}곡)`;
 };
 radio.load(`${BASE}radio/channels.json`).then(() => {
+  radio.restore();                  // (the player's own files from an earlier visit: after the channels, so that the dial starts on a channel)
   $('#credits-music').innerHTML = radio.channels.flatMap(c => c.tracks).map(t =>
     `<li>"${t.title}" — ${t.artist} · <a href="${t.source}" target="_blank" rel="noopener">${new URL(t.source).host}</a> · <a href="${t.licenceUrl}" target="_blank" rel="noopener">${t.licence}</a></li>`).join('');
 });
@@ -563,6 +567,7 @@ $('#keys-open').addEventListener('click', () => $('#keys').classList.remove('is-
 $('#keys-close').addEventListener('click', () => $('#keys').classList.add('is-hidden'));
 $('#my-music').addEventListener('click', () => $('#my-files').click());
 $('#my-files').addEventListener('change', e => { radio.addFiles(e.target.files); e.target.value = ''; });
+$('#my-clear').addEventListener('click', () => radio.clearMine());
 $('#credits-open').addEventListener('click', () => $('#credits').classList.remove('is-hidden'));
 $('#credits-close').addEventListener('click', () => $('#credits').classList.add('is-hidden'));
 // music files can be dropped anywhere on the page
