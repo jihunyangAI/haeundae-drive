@@ -420,7 +420,11 @@ export function buildLaneGraph(map, net) {
         // there - is doubling back as well, if there is another way on: see below)
         const parting = !back && Math.abs(angle) > 135 && arm.road.ow && b.road.ow && !!arm.road.n && arm.road.n === b.road.n;
         return { arm: b, angle, parting, turn: Math.abs(angle) < 40 ? 'S' : back ? 'U' : angle > 0 ? 'L' : 'R' };
-      }).filter(e => e.turn !== 'U').sort((a, b) => b.angle - a.angle);
+      });
+      // (the ways back, set aside: taken only where there is no other way on at all - see the dead end below)
+      const hooks = exits.filter(e => e.turn === 'U');
+      for (let i = exits.length - 1; i >= 0; i--) if (exits[i].turn === 'U') exits.splice(i, 1);
+      exits.sort((a, b) => b.angle - a.angle);
       // (at a junction spread over several points the exits of one kind are taken as they lie, seen from here:
       // a slip road that begins away to the right may bear to the left of the street beside it, and lanes dealt
       // out by bearing alone would then cross each other on the way over)
@@ -448,6 +452,10 @@ export function buildLaneGraph(map, net) {
         const p = arm.road.p, at = (x, z) => Math.hypot(arm.node.x - x, arm.node.z - z) < 0.5;
         const edge = j.arms.length === 1 && !!((arm.road.cut & 1 && at(p[0], p[1])) || (arm.road.cut & 2 && at(p.at(-2), p.at(-1))));
         if (arm.exits.length) for (const from of arm.entries) { connect(j, arm, from, arm.exits[0], 'U'); if (edge) moves.at(-1).edge = true; }
+        // (a one-way carriageway that ends by hooking round on to its fellow - a place made for turning back, drawn
+        // as such in the map - has that as its way on: left out as doubling back, it was a street with no way out,
+        // and whoever missed the turn before it drove to its end and stood there)
+        else if (hooks.length) arm.entries.forEach((from, i) => connect(j, arm, from, hooks[0].arm.exits[Math.min(i, hooks[0].arm.exits.length - 1)], 'U'));
         continue;
       }
       // Share the lanes out among the exits in order, straight on counting double: the left lane turns
@@ -605,7 +613,7 @@ export function buildLaneGraph(map, net) {
     // feel a way over by give-way rules: there the slip roads count as the streets they belong to)
     const wide = j.nodes.length > 1 && j.moves.some(m => m.len > 60);
     // (never on a roundabout: whoever comes to it gives way to the ring, and the ring runs free)
-    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk || a.road.rb) && j.arms.filter(a => SIGNALISED.test(wide ? a.road.k.replace('_link', '') : a.road.k)).length >= 3 && (!wide || j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 2) && j.arms.filter(a => a.entries.length && j.moves.some(m => m.arm === a && !m.edge)).length >= 2 ? programme(j) : null;
+    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk || a.road.rb) && j.arms.filter(a => SIGNALISED.test(wide ? a.road.k.replace('_link', '') : a.road.k)).length >= 3 && (!wide || j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 2) && j.arms.filter(a => a.entries.length && j.moves.some(m => m.arm === a && !m.edge && m.turn !== 'U')).length >= 2 ? programme(j) : null;       // (nor for a street whose only way on is to turn back)
     if (plan && plan.stages.length >= 2) {
       j.control = 'signal';
       j.signal = plan;
