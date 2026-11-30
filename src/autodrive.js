@@ -254,6 +254,47 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     return out.find(m => m.turn === 'S') || out.find(m => m.turn === 'R') || out.find(m => m.turn === 'L') || out[0] || null;
   };
 
+  // Backing out of a dead end too narrow to turn round in. The car goes back the way it came - along its lane, back
+  // across the junction it came in by, and a little way up the lane before that - and from there takes another way,
+  // the dead end given up. `st.rev`: the line to back along (from where the car is), and how it is getting on.
+  const REV_LIMIT = 300;                 // metres: further than this is not backed (the end of a main road at the edge of the map)
+  const piece = (pts, from, to) => {
+    // the part of a line between two distances along it
+    const out = [];
+    let s = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1e-6, at = t => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      if (s + l >= from && s <= to) {
+        if (!out.length) out.push(at(Math.max(0, (from - s) / l)));
+        out.push(at(Math.min(1, (to - s) / l)));
+      }
+      s += l;
+    }
+    return out;
+  };
+  const unclose = () => { if (st.closed) { st.closed[0].closed = false; st.closed[1].keepBack = 0; st.closed = null; } };
+  function reverseOut(car, legs = 0) {
+    if (!st.path || st.path.turn) return false;
+    const lane = st.path, here = project(lane, car.x, car.z).s;
+    // (the way it came in by: the lane before this one that it was last on; failing that, any that leads straight in)
+    const ways = lane.into.filter(m => m.turn !== 'U' && m.from !== lane);
+    const came = ways.sort((a, b) => (st.seen.get(b.from) ?? -1) - (st.seen.get(a.from) ?? -1) || (b.turn === 'S') - (a.turn === 'S'))[0];
+    if (!came) return false;
+    const before = came.from, keep = Math.min(14, Math.max(6, before.len - 4));
+    if (here + came.len + keep > REV_LIMIT) return false;
+    const line = [...piece(before.pts, before.len - keep, before.len), ...came.pts, ...piece(lane.pts, 0, here)].reverse();
+    if (line.length < 2) return false;
+    release();
+    st.turn = null;
+    st.back = 0;
+    unclose();
+    st.rev = { line, i: 0, lane, came, before, keep, stood: 0, t: 0, legs, limit: 40 + (here + came.len + keep) / 1.1 };
+    lane.closed = true;                                      // (the traffic keeps out of it meanwhile: see traffic.js)
+    st.closed = [lane, before];
+    say('막다른 길 · 후진으로 나갑니다');
+    return true;
+  }
+
   function replan(car) {
     st.planned = 0;
     st.goal = guide.goal;
@@ -278,7 +319,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     st.target = null;
     st.pick = 0;
     st.car = car;
-    st.turn = null;
+    st.turn = st.rev = null;
+    unclose();
     st.seen.clear();
     st.seenOn = st.entry = null;
     for (const e of st.avoid) blocked.delete(e[0]);             // (ways given up for a while on an earlier drive come back)
@@ -292,6 +334,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
   function disengage(why, car = st.car) {
     if (!st.on) return;
     st.on = false;
+    st.rev = null;
+    unclose();
     release();
     st.view.status = '';
     // an indicator the car put on itself is put out again
@@ -335,6 +379,56 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     if (!st.on) return inp;
     // the driver takes over by steering or braking
     if (Math.abs(inp.steer) > 0.25 || inp.down > 0.2 || inp.handbrake) { disengage('자율주행 꺼짐 · 직접 운전합니다'); return inp; }
+    if (st.rev) {
+      const rv = st.rev, hold = { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn }, sn = Math.sin(car.heading), cs = Math.cos(car.heading);
+      const giveUp = () => { st.rev = null; unclose(); disengage('돌릴 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return hold; };
+      rv.t += dt;
+      // (as it nears the mouth of the street, the traffic coming up to the junction behind it leaves the end of that
+      // lane free for it - only then: held back from the start, a whole street stood waiting for a minute and more)
+      rv.before.keepBack = Math.hypot(rv.lane.pts[0][0] - car.x, rv.lane.pts[0][1] - car.z) < 28 + rv.came.len ? rv.keep + 7 : 0;
+      // the point on the line a few metres behind the car that it backs towards
+      const last = rv.line.length - 1, far = q => Math.hypot(q[0] - car.x, q[1] - car.z);
+      while (rv.i < last && far(rv.line[rv.i]) < 4.5) rv.i++;
+      const aim = rv.line[rv.i];
+      if (rv.i === last && far(aim) < 2.2) {
+        // back on the lane it came by: the dead end is given up, and it goes on from here another way
+        if (Math.abs(car.vf) > 0.2) return hold;
+        st.rev = null;
+        unclose();
+        for (const way of [rv.came, rv.lane]) if (!blocked.has(way)) { blocked.add(way); st.avoid.push([way, st.clock + 600]); }
+        st.avoid.sort((p, q) => p[1] - q[1]);                  // (the list is read from its head, soonest first)
+        st.path = rv.before;
+        st.s = project(rv.before, car.x, car.z).s;
+        st.wide = 6;
+        replan(car);
+        if (st.goal ? !st.lost : nextMove(rv.before)) { say('막다른 길에서 나왔습니다 · 다른 길로 갑니다'); return hold; }
+        // (the lane before leads nowhere else either - a street of several stretches: back along that one as well)
+        return rv.legs < 4 && reverseOut(car, rv.legs + 1) ? hold : giveUp();
+      }
+      // (not into a wall, a car or a person behind: it waits for what can move, and gives up on what cannot)
+      const reach = car.spec.L / 2 + 1.0;
+      let solid = false;
+      world.query(car.x - sn * reach, car.z - cs * reach, car.spec.W / 2, (nx, nz, pen) => { if (pen > 0.05) solid = true; }, car.y);
+      const behind = (x, z, half) => { const dx = x - car.x, dz = z - car.z, f = -(dx * sn + dz * cs); return f > 0 && f < car.spec.L / 2 + half + 3.2 - Math.min(0, car.vf) * 0.8 && Math.abs(dx * cs - dz * sn) < car.spec.W / 2 + 0.9; };
+      if (solid || traffic.cars.some(c => behind(c.x, c.z, c.len / 2)) || people.people.some(q => behind(q.x, q.z, 0.4))) {
+        // (a car that has followed it into the alley stands there for it, and it for the car: the traffic takes such a
+        // one away after a minute and more, so it is waited for a good while; a wall will not move)
+        rv.stood += dt;
+        rv.t -= dt;                                            // (waiting is not counted as time spent backing)
+        return rv.stood > (solid ? 8 : 150) ? giveUp() : hold;
+      }
+      rv.stood = Math.max(0, rv.stood - dt);
+      if (rv.t > rv.limit) return giveUp();                  // (time enough for its length at a walk, and no more)
+      // (still rolling forward: it pulls up first)
+      if (car.vf > 0.4) return hold;
+      // going backwards, the way it faces turns against the wheel: the tail is pointed at the mark
+      const err = wrap(Math.atan2(aim[0] - car.x, aim[1] - car.z) - (car.heading + Math.PI));
+      // (at a walk, slower where it has to swing; and with as much pedal as the slope asks - a fixed touch of it left
+      // the car standing half way up a hill)
+      const pace = Math.abs(err) > 0.35 ? 1.2 : 2.2, short = pace + car.vf;
+      // (and held back down a slope: with the pedal merely let go it ran away backwards at twice the pace)
+      return { up: short < -0.5 ? Math.min(0.6, -0.5 * short) : 0, down: short > 0 ? Math.min(1, 0.22 + 0.7 * short) : 0, steer: Math.max(-1, Math.min(1, -1.8 * err)), handbrake: false, horn: inp.horn };
+    }
     // turning round in a dead end: forward on full lock one way, back on full lock the other, until it faces out
     if (st.turn) {
       const tn = st.turn, a = tn.to.pts[0], b = tn.to.pts[1] || a, want = Math.atan2(b[0] - a[0], b[1] - a[1]), err = wrap(want - car.heading);
@@ -350,7 +444,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       }
       if (tn.wait > 0) { tn.wait -= dt; return hold; }
       // still rolling from the last stroke (if it will not come to rest - a slope - the turn is given up)
-      if (Math.abs(car.vf) > 0.15 && tn.t === 0) { if ((tn.rolling = (tn.rolling || 0) + dt) > 4) { st.turn = null; disengage('돌릴 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); } return hold; }
+      if (Math.abs(car.vf) > 0.15 && tn.t === 0) { if ((tn.rolling = (tn.rolling || 0) + dt) > 4) { st.turn = null; if (!reverseOut(car)) disengage('돌릴 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); } return hold; }
       tn.rolling = 0;
       const forward = tn.phase % 2 === 0, reach = car.spec.L / 2 + 0.9;
       let solid = false;
@@ -366,7 +460,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
         tn.phase++;
         tn.t = 0;
         tn.wait = 0.5;
-        if (++tn.n > 14) { st.turn = null; disengage('돌릴 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); }
+        if (++tn.n > 14) { st.turn = null; if (!reverseOut(car)) disengage('돌릴 자리가 없어 자율주행을 끕니다 · 직접 운전해 주세요'); }
         return hold;
       }
       const push = Math.abs(car.vf) < 1.2 ? 0.4 : 0, lock = Math.sign(err || 1);
@@ -620,6 +714,8 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       if (ev.end - front < 4.5 && v < 0.2) {             // (it pulls up a metre short of the end, and a car's nose is longer than three)
         // a dead end: the car turns round where it stands, to and fro, and goes back the way it came
         const back = !st.path.turn && (st.path.link.lanes.find(l => l.dir !== st.path.dir) || st.path.out.find(m => m.turn === 'U')?.to);
+        // (in a street too narrow to turn in - and where there is no lane to turn on to at all - it backs out instead)
+        if ((!back || st.path.road.w < 6.5) && reverseOut(car)) return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn };
         if (back) { release(); st.turn = { to: back, phase: 0, t: 0, wait: 0, n: 0 }; say('막다른 길 · 돌려 나갑니다'); return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn }; }
         disengage('길이 끝나 자율주행을 끕니다 · 직접 돌려 나가 주세요');
         return { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn };
@@ -911,7 +1007,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
         if (++st.rounds > 6) { disengage('움직일 수 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return hold; }
         const lane = st.path.turn ? st.path.to : st.path, ahead1 = st.path.turn ? st.path : nextMove(st.path);
         const given = ahead1 && !blocked.has(ahead1);
-        if (given) { blocked.add(ahead1); st.avoid.push([ahead1, st.clock + 150]); }
+        if (given) { blocked.add(ahead1); st.avoid.push([ahead1, st.clock + 150]); st.avoid.sort((p, q) => p[1] - q[1]); }
         release();
         replan(car);
         const stranded = st.goal ? st.lost : !nextMove(lane);
@@ -1006,7 +1102,7 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     g.fillStyle = '#e8eaed';
     g.font = '600 12px system-ui, "Malgun Gothic", sans-serif';
     g.textBaseline = 'middle';
-    g.fillText(st.rejoin ? '가까운 차로로 가는 중' : st.turn ? '차를 돌리는 중' : st.back > 5 ? '물러나는 중' : view.status, 8, h - 10);
+    g.fillText(st.rejoin ? '가까운 차로로 가는 중' : st.rev ? '후진으로 나가는 중' : st.turn ? '차를 돌리는 중' : st.back > 5 ? '물러나는 중' : view.status, 8, h - 10);
     // where the car is on the map, small, in a corner: a screenshot then says exactly where something went wrong
     g.fillStyle = 'rgba(232, 234, 237, 0.55)';
     g.font = '10px system-ui, sans-serif';

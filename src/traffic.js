@@ -183,6 +183,9 @@ export function createTraffic(graph, options = {}) {
     if ((move.arm.walkers > 0 || move.to.from.walkers > 0) && walkersInWay(move, crowd)) { car.why = 'people'; return false; }
     // room to clear the junction on the far side
     const to = move.to;
+    // (a lane the player's car is backing out of - a dead end, see autodrive - is not driven into meanwhile: whoever
+    // followed it in stood behind it, each waiting for the other)
+    if (to.closed) { car.why = 'player'; return false; }
     let room = to.len, tail = null;
     for (const c of to.cars) if (c.s - c.len / 2 < room) { room = c.s - c.len / 2; tail = c; }
     for (const m of to.into) room -= m.held * (car.len + STANDSTILL);
@@ -273,6 +276,12 @@ export function createTraffic(graph, options = {}) {
       if (c !== car && c.path !== path && !apart(c, car) && Math.abs(c.x - car.x) < 24 && Math.abs(c.z - car.z) < 24) (others ||= []).push(c);
     }
     car.blocked = false;
+    // (the end of a lane the player's car is backing out on to - out of a dead end, see autodrive - is left free: a
+    // car coming up to the line pulls up short of it, one already there carries on)
+    if (!path.turn && path.keepBack > 0) {
+      const g = path.len - path.keepBack - car.s - car.len / 2;
+      if (g > -1.5) { see(Math.max(0, g), 0, 'player'); if (g < 6) { car.blocked = true; car.why = 'player'; } }
+    }
     const mind = player && !(Math.abs(player.y - car.y) > 3) && Math.abs(player.x - car.x) < 40 && Math.abs(player.z - car.z) < 40 ? player : null;
     let walkers = null;                                    // people close enough to be stepped in front of
     for (const p of people) if (Math.abs(p.x - car.x) < 22 && Math.abs(p.z - car.z) < 22) (walkers ||= []).push(p);
@@ -378,7 +387,10 @@ export function createTraffic(graph, options = {}) {
       }
       car.wait += dt;
       // (a wait put down to the lights that outlasts any red is no such thing: two cars each standing for the other, each taking the other's reason)
-      if (car.why !== 'signal' && car.why !== 'stop' || car.wait > 130) car.jam += dt;
+      // (one standing behind the player's car in the alley it is backing out of cannot back away itself, and the two
+      // would stand there: it is counted stuck four times as fast, and taken away in twenty seconds or so. Likewise
+      // one already crossing into that alley, or waiting at the line to)
+      if (car.why !== 'signal' && car.why !== 'stop' || car.wait > 130) car.jam += dt * (car.why === 'player' && (car.path.closed || car.path.turn && car.path.to.closed || car.next && car.next.to.closed) ? 4 : 1);
       if (car.blocked && car.wait > 5 && time - car.honked > 7) { car.honked = time; events.push({ type: 'honk', x: car.x, z: car.z }); }
     } else car.wait = car.jam = 0;
     poseAt(car.path, car.s, pose);
