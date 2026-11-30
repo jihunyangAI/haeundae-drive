@@ -903,10 +903,12 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
       st.backs++;
       const behind = traffic.cars.some(c => { const dx = c.x - car.x, dz = c.z - car.z, f = dx * hs + dz * hc; return f < 0 && f > -spec.L / 2 - c.len / 2 - 4 && Math.abs(dx * hc - dz * hs) < 2; });
       const hold = { up: 0, down: 0, steer: 0, handbrake: true, horn: inp.horn };
-      if (st.backs > 9) { disengage('움직일 수 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return hold; }
+      // (a long while: in a jammed alley the cars it stands nose to nose with are taken away by the traffic itself after
+      // a minute or two, and the way opens - handing back before that left the driver in the same jam)
+      if (st.backs > 18) { disengage('움직일 수 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return hold; }
       if (st.backs % 3 === 0) {
-        // (and that only so many times at one place: after the third round it says so and hands back)
-        if (++st.rounds > 3) { disengage('움직일 수 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return hold; }
+        // (and that only so many times at one place: after the sixth round it says so and hands back)
+        if (++st.rounds > 6) { disengage('움직일 수 없어 자율주행을 끕니다 · 직접 운전해 주세요'); return hold; }
         const lane = st.path.turn ? st.path.to : st.path, ahead1 = st.path.turn ? st.path : nextMove(st.path);
         const given = ahead1 && !blocked.has(ahead1);
         if (given) { blocked.add(ahead1); st.avoid.push([ahead1, st.clock + 150]); }
