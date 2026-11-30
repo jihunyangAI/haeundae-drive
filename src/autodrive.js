@@ -870,7 +870,10 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     // with no reason of its own. Standing in such a queue counted as standing for nothing, and after a minute or
     // two of a jam the car backed off, looked for another way and handed back.)
     const lawful = why === '신호 대기' || why === '보행자 대기' || why === '도착' || !!(lead && gap < 8 && lead.why !== 'player' && (lead.why || lead.wait < 20));
-    st.long = Math.abs(car.vf) < 0.2 && !lawful ? st.long + dt : 0;
+    // (waiting at a stop line for a gap in the main road is slow to count: out of an alley, turning left across four
+    // lanes that run freely, a gap may be minutes in coming - and is still the way to go)
+    const forGap = why === '일시 정지' || why === '양보';
+    st.long = Math.abs(car.vf) < 0.2 && !lawful ? st.long + dt * (forGap ? 0.35 : 1) : 0;
     st.idle = (out.up > 0 || facing || mutual) && Math.abs(car.vf) < 0.2 ? st.idle + dt : 0;
     // ways given up for a while come back into use
     st.clock += dt;
