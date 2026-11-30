@@ -119,9 +119,43 @@ for (const e of osm) {
         w: r2(lanes * laneW + (base === 'service' ? 1.5 : 1)),
       });
       if (t.maxspeed) road.ms = Number.parseInt(t.maxspeed, 10);
+      if (t.junction === 'roundabout') road.rb = 1;          // (the ring of a roundabout: nobody puts lights on it)
     } else Object.assign(road, { c: 'walk', w: WALK[base] });
     roads.push(road);
   }
+}
+
+// ---------- strays ----------
+// A few metres of road drawn a second time along a road that is already there, joined to it at one end and to
+// nothing at the other (a slip of the mapper's hand at the end of a bridge): in the game it is a street of its
+// own, a dead end three metres long that the traffic drives into and turns round in. It goes.
+{
+  const drive = roads.filter(r => r.c === 'drive'), ends = new Map();
+  const key = (x, z) => `${x},${z}`;
+  for (const r of drive) for (const k of [key(r.p[0], r.p[1]), key(r.p.at(-2), r.p.at(-1))]) ends.set(k, (ends.get(k) || 0) + 1);
+  const alongOne = (o, x, z) => {
+    for (let i = 2; i < o.p.length; i += 2) {
+      const ax = o.p[i - 2], az = o.p[i - 1], dx = o.p[i] - ax, dz = o.p[i + 1] - az, t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(ax + dx * t - x, az + dz * t - z) < 0.5) return true;
+    }
+    return false;
+  };
+  // (all the way along it, every half metre: a short street that joins the end of one road to the side of another
+  // has both its ends on roads too, and is a street. And none that lies along another stray: one of a pair stays.)
+  const strays = [];
+  for (const r of drive) {
+    if (r.len > 12 || r.cut) continue;
+    const a = ends.get(key(r.p[0], r.p[1])) > 1, b = ends.get(key(r.p.at(-2), r.p.at(-1))) > 1;
+    if (a === b) continue;                                   // (joined at one end only)
+    let on = true;
+    for (let i = 2; i < r.p.length && on; i += 2) {
+      const ax = r.p[i - 2], az = r.p[i - 1], dx = r.p[i] - ax, dz = r.p[i + 1] - az, n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.5));
+      for (let k = 0; k <= n && on; k++) on = drive.some(o => o !== r && !strays.includes(o) && alongOne(o, ax + dx * k / n, az + dz * k / n));
+    }
+    if (on) strays.push(r);
+  }
+  for (const r of strays) roads.splice(roads.indexOf(r), 1);
+  if (strays.length) console.log('strays dropped:', strays.map(r => `${r.k} ${r.n} ${r.len}m at ${Math.round(r.p[0])},${Math.round(r.p[1])}`).join('; '));
 }
 
 // ---------- places drawn by hand ----------

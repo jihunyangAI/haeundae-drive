@@ -866,7 +866,10 @@ export function createAutodrive({ world, traffic, people, guide, say = () => {},
     const mutual = lead && gap < 7 && lead.v < 0.1 && lead.why === 'player';
     // ... or it has simply stood a long time for no reason of the road (not a red light, not people crossing)
     // (nor a queue: the car in front is itself waiting for the lights, for people, for room ahead)
-    const lawful = why === '신호 대기' || why === '보행자 대기' || why === '도착' || !!(lead && gap < 8 && lead.why && lead.why !== 'player');
+    // (or has itself only just stopped: a queue that creeps forward, where each car in front stands a few seconds
+    // with no reason of its own. Standing in such a queue counted as standing for nothing, and after a minute or
+    // two of a jam the car backed off, looked for another way and handed back.)
+    const lawful = why === '신호 대기' || why === '보행자 대기' || why === '도착' || !!(lead && gap < 8 && lead.why !== 'player' && (lead.why || lead.wait < 20));
     st.long = Math.abs(car.vf) < 0.2 && !lawful ? st.long + dt : 0;
     st.idle = (out.up > 0 || facing || mutual) && Math.abs(car.vf) < 0.2 ? st.idle + dt : 0;
     // ways given up for a while come back into use

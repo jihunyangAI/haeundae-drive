@@ -496,7 +496,9 @@ export function buildLaneGraph(map, net) {
           else target = Math.min(m - 1, Math.max(0, from.index - (n - m > 0 && users[0].index > 0 ? users[0].index : 0)));
           // On the expressway roads join at a fine angle, from one side: a lane carries on into the lane that
           // lies nearest ahead of it, so that a ramp runs into the outside lane and not across the carriageway.
-          if (e.turn === 'S' && (arm.road.dk || e.arm.road.dk || slip(e))) {
+          // (not where one road simply runs on into another with as many lanes - on to a bridge: there each lane
+          // carries on into its own. Nearest, across the long gap such an end leaves on a bend, was one lane for both.)
+          if (e.turn === 'S' && (arm.road.dk || e.arm.road.dk || slip(e)) && !(j.arms.length === 2 && n === m)) {
             const end = from.pts.at(-1);
             let nearest = Infinity;
             e.arm.exits.forEach((lane, i) => { const d = Math.hypot(lane.pts[0][0] - end[0], lane.pts[0][1] - end[1]); if (d < nearest) { nearest = d; target = i; } });
@@ -602,7 +604,8 @@ export function buildLaneGraph(map, net) {
     // (a crossing spread over several points, with ways across it sixty metres long and more, is no place to
     // feel a way over by give-way rules: there the slip roads count as the streets they belong to)
     const wide = j.nodes.length > 1 && j.moves.some(m => m.len > 60);
-    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk) && j.arms.filter(a => SIGNALISED.test(wide ? a.road.k.replace('_link', '') : a.road.k)).length >= 3 && (!wide || j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 2) && j.arms.filter(a => a.entries.length && j.moves.some(m => m.arm === a && !m.edge)).length >= 2 ? programme(j) : null;
+    // (never on a roundabout: whoever comes to it gives way to the ring, and the ring runs free)
+    const plan = (!j.knot || j.nodes.length === 1) && !j.arms.some(a => a.road.dk || a.road.rb) && j.arms.filter(a => SIGNALISED.test(wide ? a.road.k.replace('_link', '') : a.road.k)).length >= 3 && (!wide || j.arms.filter(a => SIGNALISED.test(a.road.k)).length >= 2) && j.arms.filter(a => a.entries.length && j.moves.some(m => m.arm === a && !m.edge)).length >= 2 ? programme(j) : null;
     if (plan && plan.stages.length >= 2) {
       j.control = 'signal';
       j.signal = plan;
