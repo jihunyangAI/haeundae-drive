@@ -1,0 +1,34 @@
+MIT License
+
+Copyright (c) 2026 jihunyangAI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+This licence covers the source code of this project only. The following
+material in the repository belongs to others and keeps its own terms:
+
+- Map data (data/, public/map/): (c) OpenStreetMap contributors, Open Database
+  License (ODbL) 1.0. https://www.openstreetmap.org/copyright
+- Building outlines and heights: Ministry of Land, Infrastructure and
+  Transport of Korea, GIS building data via V-World. https://www.vworld.kr
+- Elevation: Mapzen Terrarium tiles (AWS Open Data).
+- People models (public/people/): Quaternius, CC0 1.0. https://quaternius.com
+- Music (public/radio/): Kevin MacLeod, CC BY 4.0. https://incompetech.com

@@ -156,6 +156,10 @@ Three.js와 Vite로 만들었습니다. 개발 중 `/mapcheck.html`에서 게임
 - **음악**: Kevin MacLeod (incompetech.com), CC BY 4.0
 - **엔진**: three.js, Vite
 
+## ⚖️ 라이선스
+
+이 프로젝트의 소스 코드는 [MIT 라이선스](LICENSE)입니다. 지도, 건물 자료, 인물 모델, 음악은 위 출처의 각 라이선스를 따릅니다.
+
 <div align="center">
 
 ---
