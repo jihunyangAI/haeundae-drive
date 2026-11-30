@@ -470,9 +470,25 @@ export function buildLaneGraph(map, net) {
       const slip = e => n > 1 && onward >= 0 && e.turn === 'S' && e.arm.node !== arm.node && !e.arm.road.dk;
       const weights = exits.map(e => (side(e) || slip(e) ? 0 : e.turn === 'S' ? 2 : 1)), total = weights.reduce((a, b) => a + b, 0);
       let w0 = 0;
-      exits.forEach((e, k) => {
+      const shares = exits.map((e, k) => {
         const lo = w0 / total, hi = (w0 += weights[k]) / total;
-        const users = slip(e) ? [arm.entries[k < onward ? 0 : n - 1]] : side(e) ? [arm.entries[k < on ? 0 : n - 1]] : arm.entries.filter((_, i) => i / n < hi - 1e-6 && (i + 1) / n > lo + 1e-6), m = e.arm.exits.length;
+        return slip(e) ? [arm.entries[k < onward ? 0 : n - 1]] : side(e) ? [arm.entries[k < on ? 0 : n - 1]] : arm.entries.filter((_, i) => i / n < hi - 1e-6 && (i + 1) / n > lo + 1e-6);
+      });
+      // (where another lane can go a different way, no more lanes turn into a street than it has lanes to take them. Two lanes turning left into
+      // an alley of one lane only race for its mouth: the turning lane beside wins every time, and a car in the
+      // shared lane waits arrow after arrow with everyone going straight on shut in behind it. The lane given up
+      // is the one furthest from the turn - if it has another way to go)
+      exits.forEach((e, k) => {
+        if (e.turn !== 'L' && e.turn !== 'R') return;
+        const list = shares[k], m = e.arm.exits.length;
+        while (list.length > m) {
+          const spare = e.turn === 'L' ? list.at(-1) : list[0];
+          if (!shares.some((o, i) => i !== k && o.includes(spare))) break;
+          if (e.turn === 'L') list.pop(); else list.shift();
+        }
+      });
+      exits.forEach((e, k) => {
+        const users = shares[k], m = e.arm.exits.length;
         users.forEach((from, rank) => {
           let target;
           if (e.turn === 'L') target = Math.min(rank, m - 1);
