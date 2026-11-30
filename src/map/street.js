@@ -324,7 +324,16 @@ export function buildStreets(ctx, zone) {
     for (const iv of st.links) {
       if (iv.internal || !touches(st, iv.s0, iv.s1, half + 60)) continue;
       const [startArm, endArm] = iv.ends, atJunction = arm => arm.junction.arms.length >= 3;
-      const p = st.slice(iv.s0, iv.s1);
+      // (where the street only goes on with more lanes or fewer - no junction, the lanes just close in over a few
+      // metres - the paint runs on to the joint: stopped short like the lanes, it left sixteen metres bare and the
+      // place looked like the mouth of a crossing)
+      // (not such an end drawn into a real junction; nor one at a bend, where lines run on to the corner would cross)
+      const joint = e => {
+        const arms = iv.stepped?.[e] ? iv.ends[e]?.junction.arms : null;
+        return !!arms && arms.length === 2 && arms[0].dir[0] * arms[1].dir[0] + arms[0].dir[1] * arms[1].dir[1] < -0.86;
+      };
+      const p0 = joint(0) ? iv.sa : iv.s0, p1 = joint(1) ? iv.sb : iv.s1;
+      const p = st.slice(p0, p1);
       white.push({ p, w: 0.15, o: half - 0.35 }, { p, w: 0.15, o: -(half - 0.35) });
       for (let k = 1; k < ln; k++) {
         const o = (k - ln / 2) * laneW;
@@ -332,7 +341,7 @@ export function buildStreets(ctx, zone) {
           if (ln >= 4) yellow.push({ p, w: 0.15, o: o - 0.17 }, { p, w: 0.15, o: o + 0.17 });
           else yellow.push({ p, w: 0.15, o });
         } else {
-          for (let s = iv.s0 + 1; s + 3 <= iv.s1; s += 8) if (ownsAt(st.at(s + 1.5))) white.push({ p: st.slice(s, s + 3), w: 0.15, o, whole: true });
+          for (let s = p0 + 1; s + 3 <= p1; s += 8) if (ownsAt(st.at(s + 1.5))) white.push({ p: st.slice(s, s + 3), w: 0.15, o, whole: true });
         }
       }
       // stop line and zebra crossing where the stretch meets a junction
