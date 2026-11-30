@@ -39,6 +39,8 @@ export function createPeople(walks, options = {}) {
   // the movements of traffic that pass over the crossing of an arm: out of the arm, and into it
   const over = arm => (arm.over ||= arm.junction.moves.filter(m => m.arm === arm || m.to.from === arm));
 
+  const GIVE = 5, KERB = 20;       // seconds a car stands before people on the kerb let it go, and that they will stand there for cars
+  let playerStood = 0;             // how long the player's car has stood still
   // May someone step onto this crossing now? cars: the traffic; player: the player's car or null.
   function mayCross(p, edge, cars, player) {
     const arm = edge.arm, j = arm.junction, mx = (edge.a.x + edge.b.x) / 2, mz = (edge.a.z + edge.b.z) / 2;
@@ -64,6 +66,14 @@ export function createPeople(walks, options = {}) {
     if (j.control !== 'signal') {
       // no lights: wait for a gap. Someone who has waited a long time steps out once nothing is close.
       const patient = p.wait < 18;
+      // And they give a car its turn: one that has stood at the crossing for people a few seconds is let over by
+      // whoever has not yet stepped out (those on the crossing walk on). People coming one after another kept a
+      // car standing there for as long as there was anybody about. Not for ever, though: after a while on the
+      // kerb it is their turn again.
+      if (p.wait < KERB) {
+        for (const c of cars) if (c.why === 'people' && c.v < 0.3 && c.wait > GIVE && Math.hypot(c.x - mx, c.z - mz) < 14) return false;
+        if (playerStood > GIVE && Math.hypot(player.x - mx, player.z - mz) < 14 && (mx - player.x) * (player.fx || 0) + (mz - player.z) * (player.fz || 0) > 0) return false;
+      }
       for (const c of cars) {
         const d = Math.hypot(c.x - mx, c.z - mz);
         if (d < (patient ? 24 : 9) && c.v > 1.5 && (mx - c.x) * c.ux + (mz - c.z) * c.uz > 0) return false;
@@ -227,6 +237,7 @@ export function createPeople(walks, options = {}) {
     // 0 nothing, 1 slow to walking pace, 2 stop.
     // stops: the bus stops (see map/stops.js), where a couple of people stand waiting.
     step(dt, { focus, want, cars = [], player = null, hidden = () => true, near = 30, wet = 0, stops = [] }) {
+      playerStood = player && Math.hypot(player.vx, player.vz) < 0.3 ? playerStood + dt : 0;
       time += dt;
       if (time - nearbyAt > 2 || Math.hypot(focus.x - nearbyFor[0], focus.z - nearbyFor[1]) > 40) {
         nearbyAt = time;
