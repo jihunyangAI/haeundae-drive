@@ -13,7 +13,7 @@
 
   <div id="menu" class="menu">
     <header class="brand">
-      <span class="kicker">PROTOTYPE 0.74</span>
+      <span class="kicker">PROTOTYPE 0.75</span>
       <h1>시티 드라이브</h1>
       <p>부산 해운대 마린시티에서 달맞이길까지. 차를 고르고 시내로 나가세요.</p>
     </header>
@@ -103,6 +103,23 @@
     <div class="help"><b>W/S</b> 가속·브레이크 <b>A/D</b> 조향 <b>C</b> 시점 <b>N</b> 목적지 <b>G</b> 자율주행 <b>P</b> 사진 <b>Esc</b> 메뉴 <b>?</b> 조작법 전체</div>
   </div>
 
+  <div id="touch" class="touch is-hidden">
+    <div class="t-steer">
+      <button data-key="KeyA" aria-label="왼쪽으로 조향">◀</button>
+      <button data-key="KeyD" aria-label="오른쪽으로 조향">▶</button>
+    </div>
+    <div class="t-side">
+      <button data-tap="KeyR">복귀</button>
+      <button data-tap="KeyG">자율</button>
+      <button data-tap="KeyC">시점</button>
+      <button data-tap="Escape">메뉴</button>
+    </div>
+    <div class="t-pedal">
+      <button data-key="KeyS" class="t-brake">브레이크</button>
+      <button data-key="KeyW" class="t-gas">가속</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast is-hidden"></div>
   <div id="photo" class="photo is-hidden">
     <span><b>사진 모드</b> 드래그: 돌려 보기 · 휠: 거리 · <b>T</b> 시간 · <b>Y</b> 날씨</span>
@@ -134,6 +151,7 @@
         <tr><th>F1 또는 ?</th><td>이 화면</td></tr>
       </table>
       <p class="note">게임패드: 오른쪽·왼쪽 트리거 가속·브레이크, 왼쪽 스틱 조향, 오른쪽 스틱 둘러보기, LB·RB 방향지시등, Y 비상등, A 핸드브레이크, 왼쪽 스틱 누르기 경적. 부딪히거나 급정지하면 진동합니다.</p>
+      <p class="note">터치 화면: 왼쪽 아래 ◀ ▶ 조향, 오른쪽 아래 브레이크·가속(멈춘 뒤 브레이크를 다시 누르면 후진), 그 위의 복귀(출발 위치로)·자율·시점·메뉴 버튼. 목적지, 사진 모드, 방향지시등, 라디오 채널은 터치로는 쓸 수 없습니다.</p>
       <button id="keys-close">닫기</button>
     </div>
   </div>

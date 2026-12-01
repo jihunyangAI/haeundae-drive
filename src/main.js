@@ -542,6 +542,7 @@ function setState(next) {
   $('#menu').classList.toggle('is-hidden', next !== 'menu');
   $('#hud').classList.toggle('is-hidden', next !== 'drive');
   $('#photo').classList.toggle('is-hidden', next !== 'photo');
+  $('#touch').classList.toggle('is-hidden', next !== 'drive');
   if (next === 'photo') Object.assign(photo, { yaw: car.heading + Math.PI * 0.8, pitch: 0.18, dist: 8, shoot: false });
   if (next === 'menu') renderPlaces();
   if (next !== 'drive') { autodrive.off(); sound.horn(false); stopping.show = stopping.horn = stopping.quiet = 0; $('#alert').classList.add('is-hidden'); }
@@ -554,6 +555,7 @@ function setState(next) {
     document.activeElement?.blur();
   }
   keys.clear();
+  touchRelease();
 }
 $('#start').addEventListener('click', () => setState('drive'));
 
@@ -654,10 +656,38 @@ addEventListener('mousemove', e => {
 addEventListener('wheel', e => { if (state === 'photo' && !e.ctrlKey) photo.dist = Math.max(3.5, Math.min(60, photo.dist * Math.exp(Math.max(-120, Math.min(120, e.deltaY)) * 0.0012))); }, { passive: true });
 $('#photo-save').addEventListener('click', () => { photo.shoot = true; });
 $('#photo-close').addEventListener('click', () => setState('drive'));
-addEventListener('blur', () => { keys.clear(); sound.horn(false); look.drag = false; });
+// On a touch screen the buttons on the glass stand in for the keyboard: each sends the key it is named after,
+// so everything a key does (handing back from self-driving, reversing after a stop) holds for a finger too.
+const touchKey = (code, down) => dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code }));
+const touchMode = () => document.documentElement.classList.add('is-touch');
+if (matchMedia('(pointer: coarse)').matches) touchMode();
+addEventListener('touchstart', touchMode, { once: true, passive: true });
+const touchHeld = new Map();              // each held button and the fingers on it
+const touchRelease = () => { for (const button of touchHeld.keys()) button.classList.remove('on'); touchHeld.clear(); };
+for (const button of document.querySelectorAll('#touch [data-key]')) {
+  const letGo = e => {
+    const fingers = touchHeld.get(button);
+    if (!fingers?.delete(e.pointerId) || fingers.size) return;       // another finger still holds it
+    touchHeld.delete(button);
+    button.classList.remove('on');
+    touchKey(button.dataset.key, false);
+  };
+  button.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    if (!touchHeld.has(button)) { touchHeld.set(button, new Set()); button.classList.add('on'); touchKey(button.dataset.key, true); }
+    touchHeld.get(button).add(e.pointerId);
+    try { button.setPointerCapture(e.pointerId); } catch { /* a finger that has already gone: the release still arrives */ }
+  });
+  for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(end, letGo);
+}
+for (const button of document.querySelectorAll('#touch [data-tap]'))
+  button.addEventListener('click', () => { button.blur(); touchKey(button.dataset.tap, true); touchKey(button.dataset.tap, false); });
+$('#touch').addEventListener('contextmenu', e => e.preventDefault());          // a long press is a held pedal, not a menu
+addEventListener('blur', () => { keys.clear(); touchRelease(); sound.horn(false); look.drag = false; });
 // with the page out of sight nothing is updated, so the sound is stopped rather than left hanging on its last note
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { sound.horn(false); sound.ctx?.suspend(); } else if (state === 'drive') sound.ctx?.resume();
+  if (document.hidden) { keys.clear(); touchRelease(); sound.horn(false); sound.ctx?.suspend(); } else if (state === 'drive') sound.ctx?.resume();
 });
 
 // ---------- loop ----------

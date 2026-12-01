@@ -243,3 +243,45 @@ table.keys td { padding: 4px 0; color: var(--mute); }
 .auto > b { color: #8fd0ff; font-size: 13px; letter-spacing: 0.04em; }
 .auto canvas { border-radius: 8px; display: block; }
 .auto small { color: var(--muted, #aab); font-size: 11px; }
+
+/* ---------- touch screens: pedals and steering on the glass ---------- */
+.touch { position: fixed; inset: 0; z-index: 3; display: none; pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.is-touch .touch { display: block; }
+.is-touch #scene { touch-action: none; }
+.touch > div { position: absolute; display: flex; gap: 10px; align-items: flex-end; }
+.touch button {
+  pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent;
+  width: 76px; height: 76px; padding: 0; border-radius: 18px; font-size: 26px; font-weight: 700; color: #fff;
+  background: rgba(13, 15, 18, 0.45); border: 1px solid rgba(255, 255, 255, 0.38); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+.touch button.on, .touch .t-side button:active { background: rgba(255, 181, 71, 0.5); border-color: var(--amber); }
+.t-steer { left: calc(14px + env(safe-area-inset-left)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+.t-pedal { right: calc(14px + env(safe-area-inset-right)); bottom: calc(22px + env(safe-area-inset-bottom)); }
+.touch .t-pedal button { font-size: 14px; }
+.touch .t-gas { height: 104px; }
+.t-side { right: calc(14px + env(safe-area-inset-right)); bottom: calc(138px + env(safe-area-inset-bottom)); gap: 8px; }
+.touch .t-side button { width: 52px; height: 42px; border-radius: 12px; font-size: 13px; }
+
+/* the instruments move out from under the thumbs */
+.is-touch .help { display: none; }
+.is-touch .hud-top { top: 12px; left: 12px; right: 12px; }
+.is-touch #minimap { width: 110px; height: 110px; }
+.is-touch .road { flex-wrap: wrap; row-gap: 2px; max-width: calc(100vw - 146px); border-radius: 18px; font-size: 13px; }
+.is-touch .cluster { right: auto; bottom: auto; left: 12px; top: 112px; width: 124px; padding: 8px 12px 10px; }
+.is-touch .gear { top: 8px; left: 12px; font-size: 14px; }
+.is-touch .speed span { font-size: 34px; }
+.is-touch .speed small { font-size: 11px; margin-left: 4px; }
+.is-touch .rpm { margin-top: 6px; }
+.is-touch .radio { left: 12px; top: 212px; bottom: auto; transform: none; align-items: flex-start; padding: 5px 12px; max-width: 62vw; }
+.is-touch #radio-track { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.is-touch .auto { left: 12px; top: 268px; transform: none; padding: 6px; }
+.is-touch .auto canvas { width: 110px; height: auto; }
+.is-touch .auto small { display: none; }
+.is-touch .toast { font-size: 15px; padding: 9px 16px; }
+.is-touch .alert { font-size: 16px; padding: 8px 14px; }
+.is-touch .attribution { white-space: normal; width: 96vw; text-align: center; font-size: 8px; bottom: 2px; }
+@media (orientation: landscape) {
+  .is-touch .radio { left: 50%; top: auto; bottom: 22px; transform: translateX(-50%); align-items: center; max-width: 36vw; }
+  .is-touch .cluster { top: 72px; }
+  .is-touch .auto { left: 150px; top: 72px; }
+}
