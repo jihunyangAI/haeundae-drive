@@ -27,7 +27,9 @@ h1, h2, p { margin: 0; }
 .menu {
   position: fixed; inset: 0;
   display: flex; flex-direction: column; justify-content: space-between;
-  padding: 36px 40px 28px;
+  padding: 36px 40px 28px; gap: 16px;
+  /* on a screen too small for the whole panel the menu scrolls instead of losing its lower half */
+  overflow-y: auto; overscroll-behavior: contain;
   background: linear-gradient(180deg, rgba(0, 0, 0, 0.45), transparent 30%, transparent 55%, rgba(0, 0, 0, 0.55));
 }
 .brand .kicker { font-size: 12px; letter-spacing: 0.28em; color: var(--amber); }
@@ -62,7 +64,7 @@ h1, h2, p { margin: 0; }
   font-variant-numeric: tabular-nums; color: #d4d9de;
 }
 
-.swatches { display: flex; gap: 8px; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
 .swatches button {
   width: 28px; height: 28px; border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.25); padding: 0;
@@ -179,6 +181,20 @@ h1, h2, p { margin: 0; }
   .brand h1 { font-size: 32px; }
   .help { display: none; }
 }
+
+/* phones, upright or on their side: the start button stays in reach at the foot of the screen */
+@media (max-width: 900px), (max-height: 600px) {
+  .menu { padding: 16px 14px calc(84px + env(safe-area-inset-bottom)); scroll-padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .panel { padding: 14px; }
+  .panel > *, .row > .group { min-width: 0; }
+  .row { gap: 16px; }
+  .start {
+    position: fixed; z-index: 2; margin: 0;
+    left: 14px; right: 14px; bottom: calc(12px + env(safe-area-inset-bottom));
+    padding: 14px 26px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); white-space: nowrap;
+  }
+}
+@media (pointer: coarse) { .start kbd { display: none; } }
 
 .blinkers { display: flex; gap: 10px; align-items: center; font-size: 18px; }
 .blinkers i { font-style: normal; color: rgba(255, 255, 255, 0.16); transition: color 0.05s; }
